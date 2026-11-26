@@ -260,6 +260,7 @@ object RecordsEngine {
 
         // Упражнения из тренировок
         ex.forEach { res ->
+            if (res.resultUnit == ResultUnit.NONE) return@forEach
             val name = res.exerciseName.trim()
             if (name.isBlank()) return@forEach
             val lower = isLowerBetter(name, res.resultUnit)
@@ -314,7 +315,7 @@ object RecordsEngine {
         // Стартовый рекорд в тройном: прошедшие старты из вкладки «Соревнования» и рекорд из профиля, даже если он
         // показан до начала дневника. Старт, уже записанный вручную (тот же день и результат), не дублируется.
         fun isMainCompetitionJump(g: Group) = g.isCompetition && !g.isAnti && g.unit == ResultUnit.M && !g.isSingleLeg &&
-            g.inventory == null && g.name.contains("тройной", ignoreCase = true)
+            g.inventory == null && TripleJump.isClassicCompetitionEvent(g.name)
         val pb = profilePb?.takeIf { it.first > 0 }
         if (startResults.isNotEmpty() || pb != null) {
             val competitionKey = manualRecordKey(MAIN_JUMP, false, true, ResultUnit.M, false, null, null)
@@ -473,6 +474,7 @@ fun formatRecordValue(value: Double, unit: ResultUnit): String = when (unit) {
     ResultUnit.M -> String.format(Locale.getDefault(), "%.2f м", value)
     ResultUnit.REPS -> "${value.toInt()} раз"
     ResultUnit.SECONDS -> String.format(Locale.getDefault(), "%.2f сек", value)
+    ResultUnit.NONE -> formatNumber(value)
 }
 
 /** Разница с прошлым рекордом: «+5 кг», «−0.12 сек». */
@@ -486,6 +488,7 @@ fun formatRecordDelta(value: Double, previous: Double, unit: ResultUnit): String
         ResultUnit.KG -> "${formatNumber(abs)} кг"
         ResultUnit.CM -> "${formatNumber(abs)} см"
         ResultUnit.REPS -> "${abs.toInt()} раз"
+        ResultUnit.NONE -> formatNumber(abs)
     }
     return sign + body
 }

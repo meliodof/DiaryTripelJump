@@ -330,7 +330,7 @@ data class InventoryItem(
     val unit: ResultUnit? = null
 )
 
-enum class ResultUnit { KG, CM, M, REPS, SECONDS }
+enum class ResultUnit { KG, CM, M, REPS, SECONDS, NONE }
 
 @Entity(
     tableName = "training_jump_results",

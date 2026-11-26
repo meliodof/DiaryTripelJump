@@ -98,7 +98,7 @@ object Routes {
     const val SETTINGS = "settings"
     const val ANALYTICS = "analytics"
     const val VISUALIZATION = "analytics/visualization"
-    const val ADVICE = "analytics/advice"
+    const val PREPARATION = "analytics/preparation"
     const val ASSISTANT = "analytics/assistant"
     const val RUNUP = "analytics/runup"
 }
@@ -285,7 +285,8 @@ fun MainScreen(
                             viewModel = viewModel,
                             onOpenProfile = onOpenProfile,
                             onOpenVisualization = { navController.navigate(Routes.VISUALIZATION) { launchSingleTop = true } },
-                            onOpenAdvice = { navController.navigate(Routes.ADVICE) { launchSingleTop = true } },
+                            onOpenPreparation = { navController.navigate(Routes.PREPARATION) { launchSingleTop = true } },
+                            onOpenAssistant = { navController.navigate(Routes.ASSISTANT) { launchSingleTop = true } },
                             onOpenRunUp = { navController.navigate(Routes.RUNUP) { launchSingleTop = true } }
                         )
                     }
@@ -299,21 +300,13 @@ fun MainScreen(
                         RunUpScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
                     }
                     composable(
-                        route = Routes.ADVICE,
+                        route = Routes.PREPARATION,
                         enterTransition = { slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(250)) + fadeIn(tween(250)) },
                         exitTransition = { fadeOut(tween(TAB_EXIT_MS)) },
                         popEnterTransition = { fadeIn(tween(TAB_ENTER_MS)) },
                         popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(250)) + fadeOut(tween(250)) }
                     ) {
-                        AdviceScreen(
-                            viewModel = viewModel,
-                            onBack = { navController.popBackStack() },
-                            onNavigate = { route ->
-                                if (TopLevelDestination.entries.any { it.route == route }) navController.navigateTopLevel(route)
-                                else navController.navigate(route) { launchSingleTop = true }
-                            },
-                            onOpenAssistant = { navController.navigate(Routes.ASSISTANT) { launchSingleTop = true } }
-                        )
+                        PreparationScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
                     }
                     composable(
                         route = Routes.ASSISTANT,

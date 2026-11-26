@@ -47,19 +47,6 @@ class AppPreferences(context: Context) {
         }.toMap()
         set(value) = prefs.edit().putString(KEY_HIDDEN, value.entries.joinToString("\u001E") { "${it.key}\u001F${it.value}" }).apply()
 
-    /** Скрытые советы на главной (по id, в порядке скрытия). */
-    var dismissedAdvice: Set<String>
-        get() = prefs.getString(KEY_ADVICE, null).orEmpty().split("\u001E").filter { it.isNotEmpty() }.toCollection(LinkedHashSet())
-        set(value) = prefs.edit().putString(KEY_ADVICE, value.joinToString("\u001E")).apply()
-
-    /** Показатели, по которым пользователь выбрал прогноз: id и через сколько недель (0 — к ближайшему старту). */
-    var pinnedForecasts: List<Pair<String, Int>>
-        get() = prefs.getString(KEY_FORECASTS, null).orEmpty().split("\u001E").mapNotNull { part ->
-            val (id, weeks) = part.split("\u001F").takeIf { it.size == 2 } ?: return@mapNotNull null
-            weeks.toIntOrNull()?.let { id to it }
-        }
-        set(value) = prefs.edit().putString(KEY_FORECASTS, value.joinToString("\u001E") { "${it.first}\u001F${it.second}" }).apply()
-
     /** Версия набора демо-данных, которым заполнена демо-база; при новой версии база создаётся заново. */
     var demoSeedVersion: Int
         get() = prefs.getInt(KEY_DEMO_SEED, 0)
@@ -82,8 +69,6 @@ class AppPreferences(context: Context) {
         private const val KEY_TUTORIAL_STEP = "tutorial_step"
         private const val KEY_TUTORIAL_RETURN = "tutorial_return"
         private const val KEY_HIDDEN = "hidden_records"
-        private const val KEY_ADVICE = "dismissed_advice"
         private const val KEY_DEMO_SEED = "demo_seed_version"
-        private const val KEY_FORECASTS = "pinned_forecasts"
     }
 }

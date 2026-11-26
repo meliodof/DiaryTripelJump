@@ -151,6 +151,7 @@ object ChartData {
         ResultUnit.SECONDS -> "сек"
         ResultUnit.KG -> "кг"
         ResultUnit.REPS -> "раз"
+        ResultUnit.NONE -> ""
     }
 
     /** Попытки из строки старта «15.12, X, 15.40»: заступы не учитываются. */
@@ -177,6 +178,7 @@ object ChartData {
         val byKey = LinkedHashMap<String, Builder>()
 
         exercises.forEach { r ->
+            if (r.resultUnit == ResultUnit.NONE) return@forEach
             val name = r.exerciseName.trim()
             val values = attemptsOf(r)
             if (name.isBlank() || values.isEmpty()) return@forEach
@@ -344,4 +346,68 @@ object ChartData {
 
     /** Ближайшая по дате точка: для подсказки под пальцем. */
     fun nearest(points: List<ChartPoint>, date: Long): ChartPoint? = points.minByOrNull { abs(it.date - date) }
+
+    /**
+     * «Круглые» деления шкалы от [low] до [high]: шаг 1, 2 или 5 × 10ⁿ, около [count] делений.
+     * Так подписи читаются сразу: 13,4 · 13,6 · 13,8, а не 13,37 · 13,61.
+     */
+    fun niceTicks(low: Double, high: Double, count: Int = 5): List<Double> {
+        if (high - low < 1e-12 || count < 2) return listOf(low)
+        val raw = (high - low) / (count - 1)
+        val mag = Math.pow(10.0, kotlin.math.floor(log10(raw)))
+        val step = listOf(1.0, 2.0, 2.5, 5.0, 10.0).map { it * mag }.first { it >= raw * 0.999 }
+        val start = ceil(low / step - 1e-9) * step
+        return generateSequence(start) { it + step }.takeWhile { it <= high + step * 1e-6 }.map { (it / step).let { k -> Math.round(k) * step } }.toList()
+    }
+
+    /**
+     * Наклоны для плавной линии через точки (монотонная кубическая интерполяция Фрича — Карлсона):
+     * линия проходит через каждую точку и не «выстреливает» выше максимума или ниже минимума между ними,
+     * поэтому на графике не появляется результатов, которых не было.
+     */
+    fun monotoneSlopes(xs: FloatArray, ys: FloatArray): FloatArray {
+        val n = xs.size
+        if (n < 2) return FloatArray(n)
+        val d = FloatArray(n - 1) { i -> val dx = xs[i + 1] - xs[i]; if (dx == 0f) 0f else (ys[i + 1] - ys[i]) / dx }
+        val m = FloatArray(n)
+        m[0] = d[0]; m[n - 1] = d[n - 2]
+        for (i in 1 until n - 1) m[i] = if (d[i - 1] * d[i] <= 0f) 0f else (d[i - 1] + d[i]) / 2
+        for (i in 0 until n - 1) {
+            if (d[i] == 0f) { m[i] = 0f; m[i + 1] = 0f; continue }
+            val a = m[i] / d[i]; val b = m[i + 1] / d[i]
+            val s = a * a + b * b
+            if (s > 9f) { val t = 3f / kotlin.math.sqrt(s); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i] }
+        }
+        return m
+    }
+
+    /**
+     * Итог показателя за период: последнее значение, лучшее, среднее и изменение от первого к последнему.
+     * [improved] — изменение в лучшую сторону с учётом того, что для бега лучше меньше.
+     */
+    data class Summary(val last: Double, val best: Double, val average: Double, val change: Double, val changePercent: Double?, val improved: Boolean?)
+
+    fun summary(raw: List<Double>, lowerIsBetter: Boolean): Summary? {
+        if (raw.isEmpty()) return null
+        val change = raw.last() - raw.first()
+        return Summary(
+            last = raw.last(),
+            best = if (lowerIsBetter) raw.min() else raw.max(),
+            average = raw.average(),
+            change = change,
+            changePercent = if (raw.first() != 0.0 && raw.size > 1) change / abs(raw.first()) * 100 else null,
+            improved = when {
+                raw.size < 2 || abs(change) < 1e-9 -> null
+                lowerIsBetter -> change < 0
+                else -> change > 0
+            }
+        )
+    }
+
+    /** Даты для подписей оси времени: первая, последняя и равномерно между ними, не больше [count]. */
+    fun dateTicks(dates: List<Long>, count: Int): List<Long> {
+        val sorted = dates.distinct().sorted()
+        if (sorted.size <= count) return sorted
+        return (0 until count).map { i -> sorted[Math.round(i * (sorted.size - 1) / (count - 1).toDouble()).toInt()] }.distinct()
+    }
 }

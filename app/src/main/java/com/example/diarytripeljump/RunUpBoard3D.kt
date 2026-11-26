@@ -37,36 +37,41 @@ import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /*
- * «Попадания на разбеге» в 3D: вырезанный кусок дорожки (тартан на асфальтовом основании) с бруском и пластилиновым
- * валиком — больше в сцене ничего нет. Каждая попытка — чёрный след шиповки: резина передней части стопы и проколы
- * шипов, на пластилине — вмятина. Текстуры строятся процедурно (шум), перспектива — проективное наложение текстуры
- * на каждый участок плоскости (Matrix.setPolyToPoly), без сторонних библиотек и файлов.
+ * «Попадания на разбеге» в 3D: вырезанный кусок дорожки с бруском и пластилиновым валиком, всё полупрозрачное,
+ * как из стекла, но объёмное: видна толщина дорожки, брусок и пластилин — бруски, уходящие внутрь дорожки,
+ * у всех граней светлые рёбра. Попытки — тепловые отпечатки стопы: чем чаще носок приходился на это место,
+ * тем теплее отпечаток (синий → зелёный → жёлтый → красный). Текстуры строятся процедурно (шум), перспектива —
+ * проективное наложение текстуры на участки плоскости (Matrix.setPolyToPoly), без сторонних библиотек и файлов.
  *
  * Мир в метрах: x — поперёк дорожки, y — вверх, z — по ходу разбега. Брусок: z от 0 до 0,20; линия заступа —
- * z = 0,20; пластилин — от 0,20 до 0,30. Носок следа ставится туда, куда пришлась нога: заступ на N стоп —
- * на N стоп за линией заступа, недоступ на N стоп — на N стоп до начала бруска.
+ * z = 0,20; пластилин — от 0,20 до 0,30. Носок отпечатка стоит там, куда пришлась нога: заступ на N стоп — на N стоп
+ * за линией заступа, недоступ на N стоп — на N стоп до начала бруска. Поперёк дорожки место попадания не вводится,
+ * поэтому все отпечатки — по центру дорожки, без разброса.
  */
-
 /** Длина «стопы» разбега в метрах: в дневнике отклонение вводится в стопах спортсмена. */
 private const val FOOT = 0.30f
 private const val BOARD_HALF = 0.61f
 private const val LINE = 0.05f
 private const val SLAB_HALF = 0.80f
 private const val TARTAN = 0.013f
-private const val BASE = 0.075f
+private const val BASE = 0.11f
 private const val PLAST_Y = 0.007f
 private const val NEAR = 0.05f
-private const val MARK_W = 0.095f
-private const val MARK_L = 0.17f
 
+/** Глубина бруска и пластилина внутрь дорожки: в стекле они видны как бруски. */
+private const val BOARD_DEPTH = 0.10f
+
+/** Отпечаток стопы: длина шиповки и ширина подошвы, носок — в месте попадания. */
+private const val PRINT_L = 0.27f
+private const val PRINT_W = 0.10f
 /** Где на дорожке носок толчковой ноги при отклонении [feet] стоп. */
 fun toeZ(feet: Double): Float = when {
     feet > 0 -> 0.20f + feet.toFloat() * FOOT
@@ -74,6 +79,48 @@ fun toeZ(feet: Double): Float = when {
     else -> 0.13f
 }
 
+/** Цвет тепловой карты, как в футболе: синий — редко, зелёный, жёлтый, красный — чаще всего. */
+fun heatColor(d: Float): Color {
+    val stops = listOf(0f to Color(0xFF2E7DFF), 0.35f to Color(0xFF22C55E), 0.65f to Color(0xFFFACC15), 1f to Color(0xFFEF4444))
+    val v = d.coerceIn(0f, 1f)
+    val i = stops.indexOfLast { it.first <= v }.coerceIn(0, stops.size - 2)
+    val (a, ca) = stops[i]
+    val (b, cb) = stops[i + 1]
+    return androidx.compose.ui.graphics.lerp(ca, cb, ((v - a) / (b - a)).coerceIn(0f, 1f))
+}
+
+/**
+ * Ступень шкалы: сколько попаданий в одно место ([from]–[to]) и её цвет по тепловой шкале ([level] от 0 до 1).
+ * Подпись — число или диапазон: «3» или «4–6».
+ */
+data class HeatBin(val from: Int, val to: Int, val level: Float) {
+    val label: String get() = if (from == to) "$from" else "$from–$to"
+    val color: Color get() = heatColor(level)
+}
+
+/**
+ * Шкала цветов в попаданиях: зависит от того, сколько попыток в самом частом месте за выбранный охват ([maxCount]).
+ * До 6 — своя ступень на каждое число (1, 2, 3…), больше — 5 ступеней диапазонами (1–4, 5–8…).
+ * Самая редкая ступень — синяя, самая частая — красная.
+ */
+fun heatBins(maxCount: Int): List<HeatBin> {
+    if (maxCount <= 0) return emptyList()
+    if (maxCount == 1) return listOf(HeatBin(1, 1, 1f))
+    if (maxCount <= 6) return (1..maxCount).map { HeatBin(it, it, (it - 1f) / (maxCount - 1)) }
+    val k = 5
+    val bounds = (0..k).map { 1 + Math.round((maxCount - 1) * it / k.toDouble()).toInt() }   // 1 … maxCount
+    return (0 until k).map { i ->
+        val from = if (i == 0) 1 else bounds[i] + 1
+        val to = if (i == k - 1) maxCount else bounds[i + 1]
+        HeatBin(from, max(from, to), i / (k - 1f))
+    }.distinctBy { it.from }
+}
+
+/** Ступень шкалы для места, куда попадали [count] раз. */
+fun List<HeatBin>.binFor(count: Int): HeatBin = firstOrNull { count in it.from..it.to } ?: last()
+
+/** Сколько попыток пришлось на каждое место (отклонение в стопах). Поперёк дорожки разброса нет. */
+fun placeCounts(feet: List<Double>): Map<Double, Int> = feet.groupingBy { it }.eachCount()
 // ------------------------------------------------------------------ процедурные текстуры
 
 private fun hash(x: Int, y: Int, s: Int): Float {
@@ -111,85 +158,8 @@ private fun argb(a: Float, r: Float, g: Float, b: Float): Int {
 private fun bitmap(w: Int, h: Int, px: IntArray): Bitmap =
     Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(px, 0, w, 0, 0, w, h); setHasMipMap(true) }
 
-private fun smooth(e0: Float, e1: Float, x: Float): Float {
-    val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
-    return t * t * (3 - 2 * t)
-}
-
-/**
- * Контур передней части подошвы шиповки (0 — снаружи, 1 — внутри): скруглённый носок, смещённый к большому
- * пальцу, и сужение к своду стопы с внутренней стороны. Носок вверху картинки, край слегка неровный.
- */
-private fun forefoot(x: Float, y: Float, w: Int, h: Int): Float {
-    val u = x / w; val v = y / h
-    val waist = smooth(0.55f, 1f, v)
-    val cu = 0.5f - 0.06f * (1 - v) + 0.06f * waist
-    val front = if (v > 0.35f) 0.43f else 0.43f * sqrt((1 - ((0.35f - v) / 0.35f).let { it * it }).coerceAtLeast(0f))
-    val hw = front - 0.06f * waist + 0.06f * (fbm(x / 10f, y / 10f, 13, 20, 57, 2) - 0.5f)
-    return smooth(0f, 0.035f, hw - abs(u - cu)) * smooth(0f, 0.03f, v)
-}
-
-/** Проколы шипов шиповки для прыжков: доли ширины и длины отпечатка, подковой вокруг подушечки стопы. */
-private val SPIKES = listOf(
-    0.27f to 0.19f, 0.50f to 0.09f, 0.72f to 0.21f, 0.17f to 0.45f, 0.81f to 0.45f, 0.31f to 0.63f, 0.69f to 0.63f
-)
-
-/** Сколько разных следов: попытки не выглядят одним штампом. */
-private const val MARK_VARIANTS = 4
-
-/**
- * Прозрачность следа шиповки варианта [variant] (носок вверху картинки). Так выглядит брусок после тренировки:
- * чёрный мазок резины под подушечкой стопы с неровным краем и тонкими полосами вдоль толчка, слабее — под носком,
- * короткий смаз назад, к разбегу, и точки проколов шипов подковой вокруг; часть шипов следа не оставляет.
- */
-private fun markAlpha(variant: Int, mw: Int, mh: Int): FloatArray {
-    val s = 61 + variant * 13
-    fun r(i: Int) = hash(variant, i, s)
-    fun sq(v: Float) = v * v
-    val ub = 0.5f + 0.10f * (r(1) - 0.5f); val vb = 0.40f + 0.08f * (r(2) - 0.5f)
-    val lumpU = ub + 0.16f * (r(5) - 0.5f)
-    val toe = 0.2f + 0.7f * r(3)
-    val a = FloatArray(mw * mh); val streaks = FloatArray(mw * mh)
-    for (y in 0 until mh) for (x in 0 until mw) {
-        val u = x.toFloat() / mw; val v = y.toFloat() / mh
-        val edge = 0.9f * (fbm(x / 10f, y / 10f, 13, 20, s, 3) - 0.5f)
-        val oval = sq((u - ub) / 0.28f) + sq((v - vb) / 0.22f)
-        val lump = sq((u - lumpU) / 0.2f) + sq((v - vb + 0.12f) / 0.14f)
-        val ball = smooth(1.1f, 0.2f, min(oval, lump) + edge)
-        val streak = (1.6f * fbm(x / 1.6f, y / 22f, 80, 9, s + 3, 3) - 0.45f).coerceIn(0f, 1f)
-        val patch = (1.5f * fbm(x / 12f, y / 12f, 11, 16, s + 5, 3) - 0.2f).coerceIn(0f, 1f)
-        var al = ball * (0.35f + 0.65f * streak) * (0.4f + 0.6f * patch)
-        al = max(al, toe * smooth(1.1f, 0.2f, sq((u - 0.46f) / 0.24f) + sq((v - 0.15f) / 0.09f) + edge) * (0.3f + 0.7f * streak))
-        a[y * mw + x] = al; streaks[y * mw + x] = streak
-    }
-    // смаз назад, к разбегу: нога чуть проскальзывает при постановке
-    val len = (10 + 18 * r(4)).toInt()
-    val out = FloatArray(mw * mh)
-    for (y in 0 until mh) for (x in 0 until mw) {
-        var m = a[y * mw + x]
-        for (d in 1..min(len, y)) m = max(m, a[(y - d) * mw + x] * 0.6f * (1f - d.toFloat() / len) * streaks[y * mw + x])
-        out[y * mw + x] = (m * 1.35f).coerceIn(0f, 1f)
-    }
-    SPIKES.forEachIndexed { i, (su, sv) ->
-        if (r(10 + i) < 0.25f) return@forEachIndexed
-        val cx = su * mw + 6 * (r(20 + i) - 0.5f); val cy = sv * mh + 6 * (r(30 + i) - 0.5f)
-        val tail = 4 + 10 * r(40 + i)
-        for (y in max(0, (cy - 4).toInt())..min(mh - 1, (cy + tail + 1).toInt())) for (x in max(0, (cx - 4).toInt())..min(mw - 1, (cx + 4).toInt())) {
-            val c = hypot(x - cx, y - cy)
-            var al = out[y * mw + x]
-            if (c < 2.6f) al = max(al, 1f - c * 0.08f)
-            val dy = y - cy
-            if (abs(x - cx) < 1.2f && dy in 0f..tail) al = max(al, 0.8f * (1f - dy / tail))
-            out[y * mw + x] = al
-        }
-    }
-    return out
-}
-
 /** Набор текстур сцены; строится один раз в фоне (доли секунды) и живёт до конца процесса. */
-class BoardTextures(
-    val tartan: Bitmap, val board: Bitmap, val plasticine: Bitmap, val marks: List<Bitmap>, val dent: Bitmap, val ring: Bitmap
-) {
+class BoardTextures(val tartan: Bitmap, val board: Bitmap, val plasticine: Bitmap, val ring: Bitmap, val foot: Bitmap) {
     companion object {
         @Volatile private var cached: BoardTextures? = null
         val ready: BoardTextures? get() = cached
@@ -201,19 +171,18 @@ class BoardTextures(
             val n = 512
             val height = FloatArray(n * n)
             for (y in 0 until n) for (x in 0 until n) {
-                val grain = hash(x / 2, y / 2, 3)                                          // крошка 2–3 мм
-                height[y * n + x] = 0.55f * grain + 0.3f * fbm(x / 6f, y / 6f, 86, 86, 5, 2) + 0.15f * hash(x, y, 4)
+                height[y * n + x] = 0.55f * hash(x / 2, y / 2, 3) + 0.3f * fbm(x / 6f, y / 6f, 86, 86, 5, 2) + 0.15f * hash(x, y, 4)
             }
             val tartan = IntArray(n * n)
             for (y in 0 until n) for (x in 0 until n) {
                 val h = height[y * n + x]
                 val slope = h - height[y * n + (x + n - 1) % n] + 0.6f * (h - height[((y + n - 1) % n) * n + x])
                 val light = 0.93f + 0.55f * slope
-                val tone = 0.92f + 0.14f * fbm(x / 96f, y / 96f, 5, 5, 1, 3)               // неровность заливки
+                val tone = 0.92f + 0.14f * fbm(x / 96f, y / 96f, 5, 5, 1, 3)
                 val g = hash(x / 2, y / 2, 7)
                 val k = light * tone * when {
-                    g < 0.05f -> 0.62f                                                     // тёмная крошка
-                    g > 0.975f -> 1.18f                                                    // светлая крошка
+                    g < 0.05f -> 0.62f
+                    g > 0.975f -> 1.18f
                     else -> 1f
                 }
                 tartan[y * n + x] = argb(1f, 0.64f * k, 0.22f * k, 0.16f * k)
@@ -239,31 +208,35 @@ class BoardTextures(
                 val k = 0.84f + 0.12f * lump - 0.06f * smear
                 plast[y * pw + x] = argb(1f, 0.82f * k, 0.82f * k, 0.78f * k)
             }
-            // след шиповки: чёрная резина подошвы пятнами (протектор, протяжка при толчке) и проколы шипов (носок вверху)
-            val mw = 128; val mh = 192
-            val dent = IntArray(mw * mh)
-            val marks = List(MARK_VARIANTS) { v -> bitmap(mw, mh, markAlpha(v, mw, mh).map { argb(it, 0.04f, 0.04f, 0.045f) }.toIntArray()) }
-            for (y in 0 until mh) for (x in 0 until mw) {
-                val inside = forefoot(x.toFloat(), y.toFloat(), mw, mh)
-                // вмятина в пластилине: тень внутри и светлый валик выдавленной массы за носком
-                val rim = forefoot(x.toFloat(), y.toFloat() + 9f, mw, mh) - inside
-                dent[y * mw + x] = when {
-                    inside > 0f -> argb(0.5f * inside, 0.30f, 0.30f, 0.29f)
-                    rim > 0f && y < mh * 0.6f -> argb(0.7f * rim, 0.97f, 0.97f, 0.95f)
-                    else -> 0
-                }
-            }
-            // кольцо: выбранная попытка и попытка на старте
+            // кольцо: выбранное место и попытки на старте
             val gs = 96
             val ring = IntArray(gs * gs)
             for (y in 0 until gs) for (x in 0 until gs) {
                 val d = hypot(x - gs / 2f + 0.5f, y - gs / 2f + 0.5f) / (gs / 2f)
                 ring[y * gs + x] = argb((1f - abs(d - 0.88f) / 0.06f).coerceIn(0f, 1f), 1f, 1f, 1f)
             }
-            return BoardTextures(
-                bitmap(n, n, tartan), bitmap(bw, bh, board), bitmap(pw, ph, plast),
-                marks, bitmap(mw, mh, dent), bitmap(gs, gs, ring)
-            )
+            // отпечаток стопы (носок вверху): ровный симметричный контур подошвы — скруглённый носок, плавное сужение
+            // к своду и скруглённая пятка; теплее всего под подушечкой; цвет задаётся шкалой попаданий
+            val fw = 128; val fh = 320
+            val foot = IntArray(fw * fh)
+            fun ease(a: Float, b: Float, t: Float): Float { val s = t.coerceIn(0f, 1f); return a + (b - a) * s * s * (3 - 2 * s) }
+            fun cap(r: Float, d: Float): Float = r * kotlin.math.sqrt((1 - (d * d)).coerceAtLeast(0f))
+            for (y in 0 until fh) for (x in 0 until fw) {
+                val u = (x + 0.5f) / fw; val v = (y + 0.5f) / fh
+                val hw = when {
+                    v < 0.25f -> cap(0.44f, (0.25f - v) / 0.25f)
+                    v < 0.50f -> 0.44f
+                    v < 0.74f -> ease(0.44f, 0.32f, (v - 0.50f) / 0.24f)
+                    v < 0.88f -> ease(0.32f, 0.37f, (v - 0.74f) / 0.14f)
+                    else -> cap(0.37f, (v - 0.88f) / 0.12f)
+                }
+                // сглаженный край шириной в пару пикселей — без лесенки и перекоса
+                val inside = ((hw - abs(u - 0.5f)) / 0.025f).coerceIn(0f, 1f)
+                val ball = exp(-((v - 0.38f) / 0.18f).let { it * it })
+                val a = inside * (0.45f + 0.5f * ball)
+                foot[y * fw + x] = argb(a, 1f, 1f, 1f)
+            }
+            return BoardTextures(bitmap(n, n, tartan), bitmap(bw, bh, board), bitmap(pw, ph, plast), bitmap(gs, gs, ring), bitmap(fw, fh, foot))
         }
     }
 }
@@ -297,7 +270,7 @@ private class Painter(val nc: android.graphics.Canvas, val cam: OrbitCamera) {
     private val dst = FloatArray(8)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-    /** Проецирует четырёхугольник; false — часть за камерой. Края расширены на 0,6 px, чтобы не было щелей. */
+    /** Проецирует четырёхугольник; false — часть за камерой. Края расширены на [grow] px, чтобы не было щелей. */
     private fun quad(a: V3, b: V3, c: V3, d: V3, grow: Float = 0.6f): Boolean {
         val pts = listOf(a, b, c, d).map { cam.project(it) ?: return false }
         val mx = pts.sumOf { it.x.toDouble() }.toFloat() / 4; val my = pts.sumOf { it.y.toDouble() }.toFloat() / 4
@@ -314,10 +287,12 @@ private class Painter(val nc: android.graphics.Canvas, val cam: OrbitCamera) {
 
     /**
      * Текстурированная горизонтальная плоскость y = [y] от (x0, z0) до (x1, z1), разбитая на nx × nz участков.
-     * [u] и [v] переводят мировые координаты в пиксели текстуры.
+     * [u] и [v] переводят мировые координаты в пиксели текстуры; [alpha] — прозрачность. Участки рисуются в один
+     * слой (saveLayer), чтобы на стыках полупрозрачных участков не было светлых швов.
      */
     fun plane(x0: Float, z0: Float, x1: Float, z1: Float, y: Float, shader: BitmapShader, nx: Int, nz: Int,
-              u: (Float) -> Float, v: (Float) -> Float) {
+              u: (Float) -> Float, v: (Float) -> Float, alpha: Int = 255) {
+        val layer = if (alpha < 255) nc.saveLayerAlpha(null, alpha) else -1
         paint.shader = shader; paint.alpha = 255; paint.colorFilter = null
         for (i in 0 until nx) for (j in 0 until nz) {
             val ax = x0 + (x1 - x0) * i / nx; val bx = x0 + (x1 - x0) * (i + 1) / nx
@@ -329,16 +304,16 @@ private class Painter(val nc: android.graphics.Canvas, val cam: OrbitCamera) {
             nc.drawPath(path, paint)
         }
         paint.shader = null
+        if (layer >= 0) nc.restoreToCount(layer)
     }
 
-    /** Рисует [block] только внутри горизонтального прямоугольника — например, вмятину только на пластилине. */
-    fun clipped(x0: Float, z0: Float, x1: Float, z1: Float, y: Float, block: () -> Unit) {
-        if (!quad(V3(x0, y, z0), V3(x1, y, z0), V3(x1, y, z1), V3(x0, y, z1), 0f)) return
-        val clip = android.graphics.Path(path)
-        nc.save()
-        nc.clipPath(clip)
-        block()
-        nc.restore()
+    /** Ребро объёма: отрезок от [a] до [b] цвета [color]. */
+    fun line(a: V3, b: V3, color: Int, width: Float) {
+        val pa = cam.project(a) ?: return; val pb = cam.project(b) ?: return
+        paint.shader = null; paint.colorFilter = null; paint.color = color
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = width
+        nc.drawLine(pa.x, pa.y, pb.x, pb.y, paint)
+        paint.style = Paint.Style.FILL
     }
 
     fun flat(a: V3, b: V3, c: V3, d: V3, color: Int, grow: Float = 0.6f) {
@@ -351,14 +326,9 @@ private class Painter(val nc: android.graphics.Canvas, val cam: OrbitCamera) {
     fun rect(x0: Float, z0: Float, x1: Float, z1: Float, y: Float, color: Int, grow: Float = 0.6f) =
         flat(V3(x0, y, z0), V3(x1, y, z0), V3(x1, y, z1), V3(x0, y, z1), color, grow)
 
-    /**
-     * Картинка [bmp] на поверхности: прямоугольник с центром (x, z), размером w × l метров, верх картинки — к +z,
-     * повёрнутый на [angle] градусов вокруг вертикали.
-     */
-    fun decal(bmp: Bitmap, x: Float, z: Float, y: Float, w: Float, l: Float, angle: Float = 0f, tint: Int? = null, alpha: Int = 255) {
-        val ca = cos(angle * PI / 180).toFloat(); val sa = sin(angle * PI / 180).toFloat()
-        fun corner(dx: Float, dz: Float) = V3(x + dx * ca - dz * sa, y, z + dx * sa + dz * ca)
-        if (!quad(corner(-w / 2, l / 2), corner(w / 2, l / 2), corner(w / 2, -l / 2), corner(-w / 2, -l / 2), 0f)) return
+    /** Картинка [bmp] на поверхности: прямоугольник с центром (x, z), размером w × l метров, верх картинки — к +z. */
+    fun decal(bmp: Bitmap, x: Float, z: Float, y: Float, w: Float, l: Float, tint: Int? = null, alpha: Int = 255) {
+        if (!quad(V3(x - w / 2, y, z + l / 2), V3(x + w / 2, y, z + l / 2), V3(x + w / 2, y, z - l / 2), V3(x - w / 2, y, z - l / 2), 0f)) return
         src[0] = 0f; src[1] = 0f; src[2] = bmp.width.toFloat(); src[3] = 0f
         src[4] = bmp.width.toFloat(); src[5] = bmp.height.toFloat(); src[6] = 0f; src[7] = bmp.height.toFloat()
         m.setPolyToPoly(src, 0, dst, 0, 4)
@@ -370,40 +340,34 @@ private class Painter(val nc: android.graphics.Canvas, val cam: OrbitCamera) {
     }
 }
 
-/** Детерминированный разброс следа: одна и та же попытка всегда лежит одинаково. */
-private fun jitter(s: RunUpShot, k: Int, salt: Int): Float = hash((s.date / 1000).toInt(), k * 31 + (s.feet * 100).toInt(), salt) - 0.5f
+/** Прямоугольный объём сцены: границы и цвет стекла (RGB), сквозь грани видно то, что внутри и за ним. */
+private class GlassBox(val x0: Float, val x1: Float, val y0: Float, val y1: Float, val z0: Float, val z1: Float, val r: Float, val g: Float, val b: Float) {
+    val center = V3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
 
-/** Цвет тепловой карты, как в футболе: синий — редко, зелёный, жёлтый, красный — чаще всего. */
-fun heatColor(d: Float): Color {
-    val stops = listOf(0f to Color(0xFF2E7DFF), 0.35f to Color(0xFF22C55E), 0.65f to Color(0xFFFACC15), 1f to Color(0xFFEF4444))
-    val v = d.coerceIn(0f, 1f)
-    val i = stops.indexOfLast { it.first <= v }.coerceIn(0, stops.size - 2)
-    val (a, ca) = stops[i]
-    val (b, cb) = stops[i + 1]
-    return androidx.compose.ui.graphics.lerp(ca, cb, ((v - a) / (b - a)).coerceIn(0f, 1f))
-}
+    /** Грани: вершины, центр и освещённость (верх светлее, стороны — по повороту к свету). */
+    fun faces(): List<Triple<List<V3>, V3, Float>> = listOf(
+        Triple(listOf(V3(x0, y0, z0), V3(x1, y0, z0), V3(x1, y0, z1), V3(x0, y0, z1)), V3(center.x, y0, center.z), 0.45f),
+        Triple(listOf(V3(x0, y0, z0), V3(x1, y0, z0), V3(x1, y1, z0), V3(x0, y1, z0)), V3(center.x, center.y, z0), 0.80f),
+        Triple(listOf(V3(x0, y0, z1), V3(x1, y0, z1), V3(x1, y1, z1), V3(x0, y1, z1)), V3(center.x, center.y, z1), 0.60f),
+        Triple(listOf(V3(x0, y0, z0), V3(x0, y0, z1), V3(x0, y1, z1), V3(x0, y1, z0)), V3(x0, center.y, center.z), 0.92f),
+        Triple(listOf(V3(x1, y0, z0), V3(x1, y0, z1), V3(x1, y1, z1), V3(x1, y1, z0)), V3(x1, center.y, center.z), 0.65f)
+    )
 
-/** Полос тепловой карты вдоль дорожки и ширина пятна одной попытки (0,25 стопы). */
-private const val HEAT_STRIPS = 160
-private const val HEAT_SIGMA = 0.25f * FOOT
-
-/**
- * Где лежит носок поперёк дорожки. В попытке вводится только отклонение вдоль разбега, поперёк его никто не меряет,
- * поэтому след ставится туда, где обычно толкается спортсмен: на 10 см в сторону толчковой ноги из профиля
- * (без неё — по центру). Одинаковые отклонения — рядом через 7,5 см по очереди вправо и влево
- * ([stackIndex] — номер в столбике), плюс разброс до 1,5 см, чтобы следы не стояли строем.
- */
-fun lateralX(takeOffLeg: String?, stackIndex: Int, jitter: Float): Float {
-    val base = when (takeOffLeg) { "LEFT" -> -0.10f; "RIGHT" -> 0.10f; else -> 0f }
-    val step = (stackIndex + 1) / 2 * if (stackIndex % 2 == 1) 1 else -1
-    return (base + step * 0.075f + 0.03f * jitter).coerceIn(-BOARD_HALF + 0.06f, BOARD_HALF - 0.06f)
+    fun edges(): List<Pair<V3, V3>> {
+        val c = listOf(
+            V3(x0, y0, z0), V3(x1, y0, z0), V3(x1, y0, z1), V3(x0, y0, z1),
+            V3(x0, y1, z0), V3(x1, y1, z0), V3(x1, y1, z1), V3(x0, y1, z1)
+        )
+        return listOf(0 to 1, 1 to 2, 2 to 3, 3 to 0, 4 to 5, 5 to 6, 6 to 7, 7 to 4, 0 to 4, 1 to 5, 2 to 6, 3 to 7).map { (a, b) -> c[a] to c[b] }
+    }
 }
 
 /**
- * 3D-вид попаданий на разбеге: кусок дорожки с бруском крупным планом, каждая попытка — чёрный след шиповки там,
- * где пришлась нога (вдоль дорожки — ровно по введённым стопам, поперёк — см. [lateralX]); свежие следы темнее
- * старых. [heat] — тепловая карта: полосы поперёк дорожки, чем чаще носок приходился на это место, тем краснее.
- * Палец вращает сцену, щипок приближает, двойное нажатие возвращает вид, нажатие на след выбирает попытку.
+ * 3D-вид попаданий на разбеге: кусок дорожки с бруском и пластилином — прозрачные, но объёмные, как из стекла.
+ * Попытки — тепловые отпечатки стопы: носок там, куда пришлась нога (вдоль дорожки — ровно по введённым стопам,
+ * поперёк — по центру, без разброса), цвет — от синего (редко) до красного (чаще всего в этом месте).
+ * Палец вращает сцену, щипок приближает, двойное нажатие возвращает вид, нажатие на отпечаток выбирает
+ * последнюю попытку в этом месте.
  */
 @Composable
 fun RunUpBoard3D(
@@ -413,31 +377,24 @@ fun RunUpBoard3D(
     picked: RunUpShot?,
     onPick: (RunUpShot?) -> Unit,
     start: Color,
-    modifier: Modifier = Modifier,
-    heat: Boolean = false,
-    takeOffLeg: String? = null
+    modifier: Modifier = Modifier
 ) {
     val tex by produceState(BoardTextures.ready) { if (value == null) value = withContext(Dispatchers.Default) { BoardTextures.get() } }
-    // кусок дорожки: от недоступа на span стоп до заступа на span стоп с запасом
-    val zA = remember(span) { toeZ(-span) - MARK_L - 0.18f }
+    // кусок дорожки: от недоступа на span стоп (с местом под пятку) до заступа на span стоп
+    val zA = remember(span) { toeZ(-span) - PRINT_L - 0.12f }
     val zB = remember(span) { toeZ(span) + 0.22f }
-    val home = remember(span) { 0.6f + 0.9f * (zB - zA) }
+    val home = remember(span) { 0.7f + 0.95f * (zB - zA) }
     var yaw by remember { mutableFloatStateOf(-30f) }
     var pitch by remember { mutableFloatStateOf(38f) }
     var dist by remember(span) { mutableFloatStateOf(home) }
-    val target = remember(span) { V3(0f, -0.03f, (zA + zB) / 2) }
-    fun camera(size: Size) = OrbitCamera(yaw, pitch, dist, target, size.width / 2, size.height * 0.40f, size.width * 1.05f)
-    fun spot(s: RunUpShot, k: Int) = V3(lateralX(takeOffLeg, k, jitter(s, k, 1)), 0f, toeZ(s.feet) - MARK_L / 2)
-    val ordered = remember(placed) { placed.sortedBy { it.first.date } }
-    // тепловая карта вдоль дорожки: сумма гауссовых пятен по месту носка, нормированная к самому частому месту
-    val heatDensity = remember(placed, zA, zB) {
-        val raw = FloatArray(HEAT_STRIPS) { i ->
-            val z = zA + (zB - zA) * (i + 0.5f) / HEAT_STRIPS
-            placed.sumOf { (s, _) -> kotlin.math.exp(-0.5 * ((z - toeZ(s.feet)) / HEAT_SIGMA).let { it * it }) }.toFloat()
-        }
-        val top = raw.maxOrNull()?.takeIf { it > 0f } ?: 1f
-        FloatArray(HEAT_STRIPS) { raw[it] / top }
-    }
+    val target = remember(span) { V3(0f, -0.05f, (zA + zB) / 2) }
+    fun camera(size: Size) = OrbitCamera(yaw, pitch, dist, target, size.width / 2, size.height * 0.42f, size.width * 1.05f)
+    val shots = remember(placed) { placed.map { it.first } }
+    val counts = remember(shots) { placeCounts(shots.map { it.feet }) }
+    val bins = remember(counts) { heatBins(counts.values.maxOrNull() ?: 0) }
+    // нажатие выбирает место (стопы), а из попыток в этом месте — самую свежую
+    val spots = remember(shots) { shots.groupBy { it.feet }.mapValues { (_, list) -> list.maxBy { it.date } } }
+    fun printCenter(feet: Double) = V3(0f, 0f, toeZ(feet) - PRINT_L / 2)
 
     Box(modifier) {
         Canvas(
@@ -449,107 +406,85 @@ fun RunUpBoard3D(
                         dist = (dist / zoom).coerceIn(home * 0.35f, home * 2f)
                     }
                 }
-                .pointerInput(placed, yaw, pitch, dist, heat) {
+                .pointerInput(spots, yaw, pitch, dist) {
                     detectTapGestures(onDoubleTap = { yaw = -30f; pitch = 38f; dist = home }) { tap ->
-                        if (heat) return@detectTapGestures
                         val cam = camera(Size(size.width.toFloat(), size.height.toFloat()))
-                        val best = placed.mapNotNull { (s, k) -> cam.project(spot(s, k))?.let { s to hypot(it.x - tap.x, it.y - tap.y) } }
-                            .minByOrNull { it.second }
+                        // ближайший носок или середина отпечатка
+                        val best = spots.values.mapNotNull { s ->
+                            listOfNotNull(cam.project(V3(0f, 0f, toeZ(s.feet) - 0.05f)), cam.project(printCenter(s.feet)))
+                                .minOfOrNull { hypot(it.x - tap.x, it.y - tap.y) }?.let { s to it }
+                        }.minByOrNull { it.second }
                         onPick(best?.takeIf { it.second < 36f * density }?.first)
                     }
                 }
         ) {
-            // фон: нейтральная студийная подложка
+            // фон: нейтральная студийная подложка, она просвечивает сквозь стекло
             drawRect(Brush.verticalGradient(listOf(Color(0xFF34373B), Color(0xFF1B1C1F))))
             val t = tex ?: return@Canvas
             val cam = camera(size)
-            val mz = toeZ(median)
             drawIntoCanvas { canvas ->
                 val p = Painter(canvas.nativeCanvas, cam)
                 fun rep(b: Bitmap) = BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
                 fun clamp(b: Bitmap) = BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
                 val bottom = -TARTAN - BASE
+                val slab = GlassBox(-SLAB_HALF, SLAB_HALF, bottom, 0f, zA, zB, 0.72f, 0.27f, 0.21f)
+                val board = GlassBox(-BOARD_HALF, BOARD_HALF, -BOARD_DEPTH, 0.001f, 0f, 0.20f, 0.95f, 0.95f, 0.92f)
+                val plast = GlassBox(-BOARD_HALF, BOARD_HALF, -BOARD_DEPTH, PLAST_Y, 0.20f, 0.30f, 0.80f, 0.80f, 0.76f)
 
-                // мягкая тень куска дорожки на подложке
-                for (i in 6 downTo 1) {
-                    val g = 0.03f * i
-                    p.rect(-SLAB_HALF - g, zA - g, SLAB_HALF + g, zB + g, bottom, 0x12000000, 0f)
+                // мягкая тень под стеклянной плитой
+                for (i in 5 downTo 1) {
+                    val g = 0.035f * i
+                    p.rect(-SLAB_HALF - g, zA - g, SLAB_HALF + g, zB + g, bottom - 0.002f, 0x0E000000, 0f)
                 }
-                // срез: тартан сверху, асфальтовое основание снизу; дальние стенки рисуются первыми
-                data class Wall(val a: V3, val b: V3, val shade: Float)
-                val walls = listOf(
-                    Wall(V3(-SLAB_HALF, 0f, zA), V3(SLAB_HALF, 0f, zA), 0.78f),
-                    Wall(V3(SLAB_HALF, 0f, zB), V3(-SLAB_HALF, 0f, zB), 0.55f),
-                    Wall(V3(-SLAB_HALF, 0f, zB), V3(-SLAB_HALF, 0f, zA), 0.92f),
-                    Wall(V3(SLAB_HALF, 0f, zA), V3(SLAB_HALF, 0f, zB), 0.62f)
-                ).sortedByDescending { cam.view(V3((it.a.x + it.b.x) / 2, -0.04f, (it.a.z + it.b.z) / 2)).z }
-                walls.forEach { w ->
-                    fun c(r: Float, g: Float, b: Float) = argb(1f, r * w.shade, g * w.shade, b * w.shade)
-                    p.flat(V3(w.a.x, 0f, w.a.z), V3(w.b.x, 0f, w.b.z), V3(w.b.x, -TARTAN, w.b.z), V3(w.a.x, -TARTAN, w.a.z), c(0.55f, 0.19f, 0.14f))
-                    p.flat(V3(w.a.x, -TARTAN, w.a.z), V3(w.b.x, -TARTAN, w.b.z), V3(w.b.x, bottom, w.b.z), V3(w.a.x, bottom, w.a.z), c(0.30f, 0.30f, 0.29f))
-                    // линия клея между тартаном и основанием
-                    p.flat(V3(w.a.x, -TARTAN, w.a.z), V3(w.b.x, -TARTAN, w.b.z), V3(w.b.x, -TARTAN - 0.003f, w.b.z), V3(w.a.x, -TARTAN - 0.003f, w.a.z), c(0.12f, 0.11f, 0.10f))
+                // грань дальше центра своего объёма — задняя: рисуется раньше и бледнее
+                fun drawFaces(box: GlassBox, back: Boolean, alpha: Float) {
+                    val cz = cam.view(box.center).z
+                    box.faces().filter { (_, c, _) -> (cam.view(c).z > cz) == back }
+                        .sortedByDescending { (_, c, _) -> cam.view(c).z }
+                        .forEach { (pts, _, shade) ->
+                            p.flat(pts[0], pts[1], pts[2], pts[3], argb(alpha, box.r * shade, box.g * shade, box.b * shade), 0.3f)
+                        }
                 }
+                fun drawEdges(box: GlassBox, color: Int, width: Float) = box.edges().forEach { (a, b) -> p.line(a, b, color, width) }
 
-                // верх: тартан, разметка дорожки, брусок и пластилин
-                p.plane(-SLAB_HALF, zA, SLAB_HALF, zB, 0f, rep(t.tartan), 4, 14, { it * 1024f }, { -it * 1024f })
+                // 1) задние грани плиты, 2) бруски внутри стекла, 3) передние грани плиты
+                drawFaces(slab, back = true, alpha = 0.16f)
+                for (box in listOf(board, plast).sortedByDescending { cam.view(it.center).z }) {
+                    drawFaces(box, back = true, alpha = 0.22f)
+                    drawFaces(box, back = false, alpha = 0.30f)
+                    drawEdges(box, 0x88FFFFFF.toInt(), 1.0f * density)
+                }
+                drawFaces(slab, back = false, alpha = 0.22f)
+                // 4) верх: полупрозрачный тартан, разметка, брусок и пластилин
+                p.plane(-SLAB_HALF, zA, SLAB_HALF, zB, 0f, rep(t.tartan), 4, 14, { it * 1024f }, { -it * 1024f }, 105)
                 for (sx in listOf(-1f, 1f)) {
                     val a = BOARD_HALF * sx; val b = (BOARD_HALF + LINE) * sx
-                    p.rect(min(a, b), zA, max(a, b), zB, 0.0005f, 0xF0EDEDE8.toInt())
+                    p.rect(min(a, b), zA, max(a, b), zB, 0.0005f, 0x99EDEDE8.toInt())
                 }
-                // зазор вокруг бруска и мягкая тень на тартане
-                p.rect(-BOARD_HALF, -0.012f, BOARD_HALF, 0.312f, 0.0008f, 0x30000000, 0f)
-                p.rect(-BOARD_HALF, -0.004f, BOARD_HALF, 0.304f, 0.0009f, 0xC0181818.toInt(), 0f)
-                p.plane(-BOARD_HALF + 0.003f, 0f, BOARD_HALF - 0.003f, 0.20f, 0.001f, clamp(t.board), 4, 1,
-                    { (it + BOARD_HALF) / (2 * BOARD_HALF) * t.board.width }, { (0.20f - it) / 0.20f * t.board.height })
-                // пластилин: скос 45° к бруску и поднятая на 7 мм полка
-                p.flat(
-                    V3(-BOARD_HALF + 0.003f, 0.001f, 0.200f), V3(BOARD_HALF - 0.003f, 0.001f, 0.200f),
-                    V3(BOARD_HALF - 0.003f, PLAST_Y, 0.207f), V3(-BOARD_HALF + 0.003f, PLAST_Y, 0.207f), 0xFFB4B4AD.toInt()
-                )
-                p.plane(-BOARD_HALF + 0.003f, 0.207f, BOARD_HALF - 0.003f, 0.297f, PLAST_Y, clamp(t.plasticine), 4, 1,
-                    { (it + BOARD_HALF) / (2 * BOARD_HALF) * t.plasticine.width }, { (it - 0.207f) / 0.09f * t.plasticine.height })
-                // меловые отметки через стопу вдоль правой линии и типичное отклонение (медиана) — пунктир поперёк
+                p.plane(-BOARD_HALF, 0f, BOARD_HALF, 0.20f, 0.001f, clamp(t.board), 4, 1,
+                    { (it + BOARD_HALF) / (2 * BOARD_HALF) * t.board.width }, { (0.20f - it) / 0.20f * t.board.height }, 135)
+                p.plane(-BOARD_HALF, 0.20f, BOARD_HALF, 0.30f, PLAST_Y, clamp(t.plasticine), 4, 1,
+                    { (it + BOARD_HALF) / (2 * BOARD_HALF) * t.plasticine.width }, { (it - 0.20f) / 0.10f * t.plasticine.height }, 135)
+                // 5) рёбра стекла: светлые, чтобы объём читался
+                drawEdges(slab, 0xAAFFFFFF.toInt(), 1.3f * density)
+                p.line(V3(-BOARD_HALF, PLAST_Y, 0.20f), V3(BOARD_HALF, PLAST_Y, 0.20f), 0xDDFFFFFF.toInt(), 1.6f * density)
+                // меловые отметки через стопу вдоль правой линии
                 var f = -span
                 while (f <= span + 1e-9) {
                     val z = toeZ(f)
                     if (z in zA..zB) p.rect(BOARD_HALF + LINE + 0.01f, z - 0.004f, BOARD_HALF + LINE + 0.09f, z + 0.004f, 0.0006f, 0xE6F4F4F0.toInt())
                     f += 1.0
                 }
-                // на белом бруске меловой пунктир не виден, а медиана там и так означает «попал»
-                if (mz in zA..zB && mz !in 0f..0.2f) {
-                    var x = -BOARD_HALF
-                    val y = if (mz in 0.2f..0.3f) PLAST_Y + 0.0005f else 0.0015f
-                    while (x < BOARD_HALF) {
-                        p.rect(x, mz - 0.004f, min(x + 0.06f, BOARD_HALF), mz + 0.004f, y, 0xB4FFFFFF.toInt())
-                        x += 0.11f
-                    }
+                // 6) тепловые отпечатки стопы: цвет — ступень шкалы по числу попаданий; сверху — самые частые места
+                counts.entries.sortedBy { it.value }.forEach { (feet, n) ->
+                    val c = printCenter(feet)
+                    p.decal(t.foot, c.x, c.z, PLAST_Y + 0.0015f, PRINT_W, PRINT_L, bins.binFor(n).color.toArgb(), 235)
                 }
-
-                // тепловая карта: полосы поперёк всей дорожки — поперёк место попадания не измеряется
-                if (heat) for (i in 0 until HEAT_STRIPS) {
-                    val d = heatDensity[i]
-                    if (d < 0.06f) continue
-                    val z0 = zA + (zB - zA) * i / HEAT_STRIPS; val z1 = zA + (zB - zA) * (i + 1) / HEAT_STRIPS
-                    val y = if (z0 >= 0.2f && z1 <= 0.3f) PLAST_Y + 0.0008f else 0.0018f
-                    p.rect(-BOARD_HALF, z0, BOARD_HALF, z1, y, heatColor(d).copy(alpha = 0.2f + 0.6f * d).toArgb(), 0.4f)
+                // места попыток на старте и выбранное место — кольцо вокруг носка
+                spots.values.filter { s -> shots.any { it.feet == s.feet && it.competition } }.forEach { s ->
+                    p.decal(t.ring, 0f, toeZ(s.feet) - 0.08f, PLAST_Y + 0.002f, 0.16f, 0.16f, start.toArgb(), 220)
                 }
-                // следы попыток: старые бледнее, свежие темнее; на пластилине — вмятина
-                if (!heat) ordered.forEachIndexed { i, (s, k) ->
-                    val c = spot(s, k)
-                    val angle = 7f * jitter(s, k, 2) * 2f
-                    val onPlast = c.z + MARK_L / 2 > 0.2f && c.z - MARK_L / 2 < 0.3f
-                    val y = if (onPlast) PLAST_Y + 0.0008f else 0.0018f
-                    val age = if (ordered.size <= 1) 1f else i.toFloat() / (ordered.size - 1)
-                    val alpha = (150 + 100 * age).toInt()
-                    if (onPlast) p.clipped(-BOARD_HALF, 0.200f, BOARD_HALF, 0.297f, PLAST_Y) {
-                        p.decal(t.dent, c.x, c.z, y, MARK_W, MARK_L, angle, null, 235)
-                    }
-                    val mark = t.marks[((jitter(s, k, 3) + 0.5f) * MARK_VARIANTS).toInt().coerceIn(0, MARK_VARIANTS - 1)]
-                    p.decal(mark, c.x, c.z, y + 0.0003f, MARK_W, MARK_L, angle, null, if (onPlast) alpha * 2 / 3 else alpha)
-                    if (s.competition) p.decal(t.ring, c.x, c.z, y + 0.0006f, 0.17f, 0.22f, angle, start.toArgb(), 210)
-                    if (s == picked) p.decal(t.ring, c.x, c.z, y + 0.0009f, 0.20f, 0.26f, angle, android.graphics.Color.WHITE, 255)
-                }
+                picked?.let { s -> p.decal(t.ring, 0f, toeZ(s.feet) - PRINT_L / 2, PLAST_Y + 0.0025f, 0.20f, 0.34f, android.graphics.Color.WHITE, 255) }
             }
             // свет сверху-слева и мягкая виньетка
             drawRect(Brush.radialGradient(listOf(Color(0x1AFFF4E0), Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * 0.3f, size.height * 0.2f), radius = size.maxDimension * 0.8f))
@@ -573,7 +508,16 @@ fun RunUpBoard3D(
                     }
                     f += 1.0
                 }
-                label("медиана", V3(SLAB_HALF + 0.04f, 0f, mz - 0.03f), Paint.Align.LEFT)
+                // число попаданий — только на выбранном нажатием отпечатке: под подушечкой стопы, крупно
+                val count = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.WHITE; textSize = 15f * density; isFakeBoldText = true
+                    textAlign = Paint.Align.CENTER
+                    setShadowLayer(5f, 0f, 1f, 0xE6000000.toInt())
+                }
+                picked?.let { s ->
+                    val n = counts[s.feet] ?: return@let
+                    cam.project(V3(0f, PLAST_Y, toeZ(s.feet) - 0.09f))?.let { nc.drawText("$n", it.x, it.y + count.textSize * 0.35f, count) }
+                }
             }
         }
         if (tex == null) {

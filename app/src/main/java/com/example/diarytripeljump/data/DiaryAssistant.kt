@@ -28,14 +28,13 @@ enum class AssistantIntent(val key: String, val label: String) {
     }
 }
 
-/** Всё, по чему помощник отвечает: только данные дневника и результаты проверенных моделей. */
+/** Всё, по чему помощник отвечает: только данные дневника. [series] — показатели, как на графиках. */
 data class AssistantInput(
     val records: List<RecordSummary>,
-    val insights: InsightsResult,
-    val advice: List<Advice>,
     val trainings: List<TrainingWithExercises>,
     val competitions: List<Competition>,
     val goals: List<ExerciseGoal>,
+    val series: List<AnalyticsSeries> = emptyList(),
     val now: Long = System.currentTimeMillis()
 )
 
@@ -53,16 +52,18 @@ data class AssistantAnswer(
 
 /**
  * Помощник «Спросить дневник». Тип вопроса определяет своя модель (логистическая регрессия на буквенных
- * n-граммах, обучена на собственных примерах), ответ собирается из данных дневника и уже проверенных моделей
- * (прогноз, связи, советы). Генеративной языковой модели нет — поэтому числа в ответах не выдумываются.
+ * n-граммах, обучена на собственных примерах), ответ собирается только из данных дневника и аналитики подготовки
+ * к старту ([PrepAnalysis]). Прогнозов и правил-советов нет: на вопросы о прогнозе, связях и готовности помощник
+ * отвечает фактами — чем подготовка отличалась перед лучшим стартом. Генеративной модели нет — числа не выдумываются.
  */
 object DiaryAssistant {
     private const val DAY = 86_400_000L
+    private const val ROUTE_PREP = "analytics/preparation"
     private val model: LinearTextModel? by lazy { LinearTextModel.fromResource("/ai/intent_model.txt") }
 
     val examples = listOf(
-        "Какой прогноз на старт?", "Итоги недели", "Как мой присед?", "Что влияет на тройной?",
-        "Готов ли я к старту?", "Не перегружаюсь ли я?", "Что в заметках?", "Успею ли к цели?"
+        "Как я готовился к последнему старту?", "Итоги недели", "Как мой присед?", "Чем отличалась подготовка к лучшему старту?",
+        "Готов ли я к старту?", "Не перегружаюсь ли я?", "Что в заметках?", "Как дела с целью?"
     )
 
     /** Тип вопроса и уверенность; ниже порога модели — null («не понял»). */
@@ -78,10 +79,10 @@ object DiaryAssistant {
         val q = question.trim().take(500)
         if (q.isEmpty()) return AssistantAnswer(help(), AssistantIntent.HELP, 1.0)
         val (intent, conf) = classify(q)
-        if (model == null) return AssistantAnswer("Модель помощника не загрузилась. Советы и прогноз по-прежнему в разделе «Советы и прогноз».", null, 0.0)
+        if (model == null) return AssistantAnswer("Модель помощника не загрузилась. Анализ подготовки — в разделе «Подготовка к старту».", null, 0.0)
         val text = when (intent) {
             null -> "Не уверен, что понял вопрос. " + help()
-            AssistantIntent.FORECAST -> forecast(q, input)
+            AssistantIntent.FORECAST -> lastPreparation(input)
             AssistantIntent.WEEK -> period(q, input)
             AssistantIntent.EXERCISE -> exercise(q, input)
             AssistantIntent.RECORDS -> records(input)
@@ -98,7 +99,8 @@ object DiaryAssistant {
         }
         val (route, label) = when (intent) {
             AssistantIntent.RECORDS, AssistantIntent.EXERCISE, AssistantIntent.GOALS -> "records" to "Открыть рекорды"
-            AssistantIntent.NEXT_START, AssistantIntent.READY -> "competitions" to "Открыть старты"
+            AssistantIntent.NEXT_START -> "competitions" to "Открыть старты"
+            AssistantIntent.FORECAST, AssistantIntent.LINKS, AssistantIntent.READY, AssistantIntent.ADVICE -> ROUTE_PREP to "Открыть подготовку к старту"
             AssistantIntent.RUNUP -> "analytics/runup" to "Открыть попадания на разбеге"
             AssistantIntent.WEEK, AssistantIntent.LOAD, AssistantIntent.HEALTH -> "trainings" to "Открыть тренировки"
             else -> null to null
@@ -111,24 +113,31 @@ object DiaryAssistant {
     private fun help() = "Я отвечаю по данным вашего дневника. Можно спросить, например: " +
         examples.joinToString(", ") { "«$it»" } + "."
 
-    private fun forecast(q: String, input: AssistantInput): String {
-        val f = input.insights.forecasts.firstOrNull { !it.custom }
-            ?: return "Прогноза пока нет: добавьте хотя бы один результат в тройном или личный рекорд в профиле."
-        val basis = when (f.method) {
-            ForecastMethod.OWN_DATA -> "Он построен по вашим последним ${f.points} ${days(f.points)} с результатами: свежие весят больше, " +
-                "а один случайный результат прогноз не сбивает."
-            ForecastMethod.TYPICAL_GROWTH -> "Своих результатов пока мало, поэтому прогноз — от последнего результата (или рекорда из профиля) " +
-                "с обычным для вашего возраста приростом."
-            ForecastMethod.LAST_RESULT -> "Своих результатов пока мало, поэтому ожидается примерно последний результат."
-        }
-        val why = if (Regex("почему|упал|низк|ниже|вырос").containsMatchIn(TextFeatures.normalize(q))) {
-            " Прогноз — это ваш текущий уровень, а не рекорд: если последние результаты ниже рекорда, прогноз тоже ниже. " +
-                "Обычный разброс результата от старта к старту — 2–3 %, то есть примерно ±${f.format(f.value * Insights.Limits.TYPICAL_SPREAD)}."
-        } else ""
-        val goalsNote = input.insights.forecasts.count { it.goal != null }.takeIf { it > 0 }?.let { " Прогнозы к срокам целей — в разделе «Советы и прогноз»." } ?: ""
-        return "Прогноз ${f.targetLabel}: ${f.format(f.value)}. Надёжность — ${f.reliability.label}. $basis$why$goalsNote"
+    /** Подготовка к последнему старту: результат, нагрузка и изменения показателей. */
+    private fun lastPreparation(input: AssistantInput): String {
+        val starts = PrepAnalysis.starts(input.competitions, input.now)
+        val last = starts.firstOrNull()
+            ?: return "Прогноз результата дневник не строит. Когда появится старт с результатом, я расскажу, что было в подготовке к нему."
+        val p = PrepAnalysis.build(last, PrepAnalysis.DEFAULT_WEEKS, input.trainings, input.competitions, input.series)
+        val sb = StringBuilder("Прогноз результата дневник не строит — смотрим на факты. ")
+        sb.append("Последний старт «${last.competition.name}» (${date(last.competition.date)}): ${formatNumber(last.result)} м. ")
+        sb.append("За ${p.weeks} недель до него — ${p.trainings} ${plural(p.trainings, "тренировка", "тренировки", "тренировок")}, объём ${p.volume} повторений")
+        if (p.runUpAttempts > 0) sb.append(", разбег: попал ${p.runUpHits}, заступ ${p.runUpFouls}, недоступ ${p.runUpShorts}")
+        sb.append(". ")
+        val grew = p.metrics.filter { it.improved == true }.take(3)
+        val fell = p.metrics.filter { it.improved == false }.take(2)
+        if (grew.isNotEmpty()) sb.append("Выросли: ").append(grew.joinToString { "${it.title.lowercase()} (${formatNumber(it.start)} → ${formatNumber(it.end)} ${it.unit})" }).append(". ")
+        if (fell.isNotEmpty()) sb.append("Снизились: ").append(fell.joinToString { "${it.title.lowercase()} (${formatNumber(it.start)} → ${formatNumber(it.end)} ${it.unit})" }).append(".")
+        return sb.toString().trim()
     }
 
+    /** Отличия подготовки [a] от подготовки к лучшему старту: что было перед лучшим результатом. */
+    private fun differences(a: Preparation, best: Preparation, limit: Int = 3): String {
+        val d = PrepAnalysis.compare(a, best).take(limit)
+        return if (d.isEmpty()) "Заметных отличий от подготовки к лучшему старту «${best.start.competition.name}» нет."
+        else "По сравнению с подготовкой к лучшему старту «${best.start.competition.name}» (${formatNumber(best.start.result)} м): " +
+            d.joinToString(" ") { it.text }
+    }
     private fun period(q: String, input: AssistantInput): String {
         val n = TextFeatures.normalize(q)
         val days = when {
@@ -142,8 +151,8 @@ object DiaryAssistant {
         val done = inRange.filter { !it.training.isSkipped }
         val skipped = inRange.count { countsAsSkip(it) }
         val minutes = done.sumOf { it.training.durationMinutes ?: 0 }
-        val volume = AdviceEngine.volume(input.trainings, from, to)
-        val prevVolume = AdviceEngine.volume(input.trainings, from - days * DAY, from)
+        val volume = PrepAnalysis.volume(input.trainings, from, to)
+        val prevVolume = PrepAnalysis.volume(input.trainings, from - days * DAY, from)
         val starts = input.competitions.filter { it.date in from until to && it.status != CompetitionStatus.SKIPPED && it.status != CompetitionStatus.CANCELLED }
         val fresh = freshRecords(input, from)
         val what = if (days == 7) "За неделю" else "За $days дней"
@@ -189,9 +198,7 @@ object DiaryAssistant {
         } else if (recent.isEmpty()) {
             sb.append(" За последние 4 недели результатов нет.")
         }
-        input.insights.influences.firstOrNull { it.key == rec.key }?.let { inf ->
-            sb.append(" По вашим данным это упражнение связано с тройным: ${strength(inf.r)} связь ${lag(inf.lagWeeks)}.")
-        }
+
         return sb.toString()
     }
 
@@ -214,42 +221,33 @@ object DiaryAssistant {
     }
 
     private fun links(input: AssistantInput): String {
-        val sb = StringBuilder()
-        if (input.insights.influences.isEmpty()) {
-            sb.append("По вашим данным надёжных связей с тройным пока нет: нужно хотя бы ${Insights.Limits.MIN_PAIRS} недель, " +
-                "в которые записаны и упражнение, и тройной.")
-        } else {
-            sb.append("По вашим данным с тройным связаны: ")
-            sb.append(input.insights.influences.joinToString { "${it.title} (${strength(it.r)} связь ${lag(it.lagWeeks)})" }).append(". ")
-            sb.append("Совпадение во времени не доказывает причину — это повод обсудить с тренером.")
-        }
-        val known = Insights.trackedKnownLinks(input.records.map { it.displayName })
-        val missing = known.filterValues { !it }.keys.map { it.title.lowercase() }
-        sb.append(" По исследованиям с результатом в тройном связаны ").append(known.keys.joinToString { it.title.lowercase() }).append(".")
-        if (missing.isNotEmpty()) sb.append(" Вы пока не записываете: ").append(missing.joinToString()).append(".")
-        return sb.toString()
+        val starts = PrepAnalysis.starts(input.competitions, input.now)
+        if (starts.size < 2) return "Чтобы увидеть, что связано с результатом, нужно хотя бы два старта с результатом: я сравню подготовку к ним."
+        val last = starts.first()
+        val best = starts.maxBy { it.result }
+        val other = if (best.competition.id == last.competition.id) PrepAnalysis.bestOther(starts, best)!! else last
+        val pb = PrepAnalysis.build(best, PrepAnalysis.DEFAULT_WEEKS, input.trainings, input.competitions, input.series)
+        val po = PrepAnalysis.build(other, PrepAnalysis.DEFAULT_WEEKS, input.trainings, input.competitions, input.series)
+        return differences(po, pb, 4) + " Совпадение не доказывает причину — это повод обсудить с тренером."
     }
 
     private fun ready(input: AssistantInput): String {
-        val next = upcoming(input).firstOrNull() ?: return "Ближайших стартов в календаре нет. Добавьте старт — тогда подскажу про подводку."
+        val next = upcoming(input).firstOrNull() ?: return "Ближайших стартов в календаре нет. Добавьте старт — тогда сравню текущую подготовку с подготовкой к лучшему старту."
         val days = daysTo(next.date, input.now)
         val sb = StringBuilder("До старта «${next.name}» ${if (days == 0) "— сегодня" else "$days ${plural(days, "день", "дня", "дней")}"}. ")
-        val taper = input.advice.firstOrNull { it.id.startsWith("taper") }
-        when {
-            taper != null -> sb.append(taper.text).append(" ")
-            days > 14 -> sb.append("Пока идёт основная работа. Снижать объём обычно начинают за 1–2 недели до старта, сохраняя скорость и прыжковые упражнения. ")
-            else -> sb.append("Время подводки: объём уменьшают, скорость и короткие прыжковые упражнения сохраняют. ")
-        }
-        input.insights.forecasts.firstOrNull { !it.custom }?.let { sb.append("Прогноз ${it.targetLabel}: ${it.format(it.value)} (надёжность ${it.reliability.label}). ") }
-        val risks = input.advice.filter { it.kind == AdviceKind.RISK && !it.id.startsWith("taper") }.take(2)
-        if (risks.isNotEmpty()) sb.append("Обратите внимание: ").append(risks.joinToString { it.title.lowercase() }).append(".")
+        val best = PrepAnalysis.starts(input.competitions, input.now).maxByOrNull { it.result }
+            ?: return sb.append("Прошедших стартов с результатом нет — сравнить текущую подготовку пока не с чем.").toString()
+        // текущая подготовка — последние недели до сегодняшнего дня
+        val current = PrepAnalysis.build(StartWithResult(next.copy(date = input.now), 0.0), PrepAnalysis.DEFAULT_WEEKS, input.trainings, input.competitions, input.series)
+        val pb = PrepAnalysis.build(best, PrepAnalysis.DEFAULT_WEEKS, input.trainings, input.competitions, input.series)
+        sb.append("За ${current.weeks} недель — ${current.trainings} ${plural(current.trainings, "тренировка", "тренировки", "тренировок")}. ")
+        sb.append(differences(current, pb))
         return sb.toString().trim()
     }
-
     private fun load(input: AssistantInput): String {
         val now = input.now
-        val week = AdviceEngine.volume(input.trainings, now - 7 * DAY, now + 1)
-        val before = (1..3).map { w -> AdviceEngine.volume(input.trainings, now - (w + 1) * 7 * DAY, now - w * 7 * DAY) }
+        val week = PrepAnalysis.volume(input.trainings, now - 7 * DAY, now + 1)
+        val before = (1..3).map { w -> PrepAnalysis.volume(input.trainings, now - (w + 1) * 7 * DAY, now - w * 7 * DAY) }
         val minutesWeek = input.trainings.filter { !it.training.isSkipped && it.training.date in (now - 7 * DAY)..now }.sumOf { it.training.durationMinutes ?: 0 }
         val minutesMonth = input.trainings.filter { !it.training.isSkipped && it.training.date in (now - 28 * DAY)..now }.sumOf { it.training.durationMinutes ?: 0 } / 4.0
         val sb = StringBuilder()
@@ -265,14 +263,13 @@ object DiaryAssistant {
             val ratio = if (minutesMonth > 0) minutesWeek / minutesMonth else if (before.average() > 0) week / before.average() else 1.0
             sb.append(
                 when {
-                    ratio >= 1.5 -> "Нагрузка резко выросла — стоит добавить восстановление. "
+                    ratio >= 1.5 -> "Нагрузка в полтора раза выше обычной. "
                     ratio <= 0.6 -> "Нагрузка заметно ниже обычной. "
                     else -> "Нагрузка в обычных пределах. "
                 }
             )
         }
-        val related = input.advice.filter { it.id.startsWith("load-") || it.id.startsWith("acwr-") || it.id.startsWith("break-") }
-        if (related.isNotEmpty()) sb.append(related.joinToString(" ") { "${it.title}: ${it.text}" })
+
         return sb.toString().trim()
     }
 
@@ -308,37 +305,44 @@ object DiaryAssistant {
             "«${c.name}» — ${date(c.date)}" + (c.city?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: "") +
                 if (d == 0) " (сегодня)" else " (через $d ${plural(d, "день", "дня", "дней")})"
         }).append(".")
-        input.insights.forecasts.firstOrNull { !it.custom }?.let { sb.append(" Прогноз ${it.targetLabel}: ${it.format(it.value)}.") }
         return sb.toString()
     }
 
     private fun goals(input: AssistantInput): String {
-        if (input.goals.isEmpty()) return "Целей пока нет. Цель ставится на карточке рекорда — тогда я подскажу, успеваете ли вы."
+        if (input.goals.isEmpty()) return "Целей пока нет. Цель ставится на карточке рекорда — тогда я покажу, сколько осталось."
         return input.goals.joinToString(" ") { g ->
             val rec = input.records.firstOrNull { it.key == g.recordKey }
             val now = rec?.let { formatRecordValue(it.best, it.unit) } ?: "нет результатов"
-            val f = input.insights.forecasts.firstOrNull { it.key == "goal-${g.recordKey}" }
             val reached = rec != null && (if (rec.lowerIsBetter) rec.best <= g.targetValue else rec.best >= g.targetValue)
+            val left = rec?.takeIf { !reached }?.let { formatRecordValue(abs(g.targetValue - it.best), it.unit) }
             "${g.displayName}: цель ${formatRecordValue(g.targetValue, g.unit)}" + (g.deadline?.let { " к ${date(it)}" } ?: "") +
                 ", сейчас $now. " + when {
                     reached -> "Цель уже достигнута!"
-                    f?.reachesGoal == true -> "По прогнозу успеваете (${f.format(f.value)})."
-                    f?.reachesGoal == false -> "По прогнозу к сроку будет около ${f.format(f.value)} — пока не успеваете."
+                    left != null -> "Осталось $left."
                     else -> ""
                 }
         }.trim()
     }
 
     private fun advice(input: AssistantInput): String {
-        if (input.advice.isEmpty()) return "Сейчас советов нет: всё в порядке или данных пока мало."
-        return "Главное сейчас: " + input.advice.take(3).joinToString(" ") { "${it.title} — ${it.text}" }
+        val starts = PrepAnalysis.starts(input.competitions, input.now)
+        if (starts.size < 2) return "Советов по правилам в дневнике нет: выводы строятся из сравнения подготовок, а для этого нужно хотя бы два старта с результатом."
+        return "Советов по правилам в дневнике нет — вместо них факты. " + links(input)
     }
 
-    private fun runUp(input: AssistantInput): String =
-        input.advice.firstOrNull { it.id.startsWith("runup-") }?.let { "${it.title}. ${it.text} (${it.because})" }
-            ?: "Попыток с отметкой разбега за ${AdviceEngine.Limits.RUN_UP_DAYS} дней мало (нужно от ${AdviceEngine.Limits.RUN_UP_MIN}) " +
-            "или разбег без явных проблем. Отмечайте заступы и недоступы в упражнении «Разбег» или на старте."
-
+    private fun runUp(input: AssistantInput): String {
+        val from = input.now - 30 * DAY
+        val shots = runUpShots(input.trainings, input.competitions).filter { it.date in from..input.now }
+        if (shots.isEmpty()) return "За 30 дней попыток с отметкой разбега нет. Отмечайте попадание в брусок в упражнении «По разбегу», в тройном или на старте."
+        val hits = shots.count { it.feet == 0.0 }; val fouls = shots.count { it.feet > 0 }; val shorts = shots.count { it.feet < 0 }
+        val median = shots.map { it.feet }.sorted().let { s -> if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2 }
+        val typical = when {
+            median > 0 -> "обычно заступ на ${formatNumber(median)} ст."
+            median < 0 -> "обычно недоступ ${formatNumber(-median)} ст."
+            else -> "обычно в брусок"
+        }
+        return "За 30 дней ${shots.size} ${plural(shots.size, "попытка", "попытки", "попыток")} с отметкой: попал $hits, заступ $fouls, недоступ $shorts; $typical"
+    }
     // ---------------------------------------------------------------- вспомогательное
 
     /** Упражнение, о котором спрашивают: совпадение слов вопроса с названием по началу слова (5 букв) и числам. */
@@ -379,16 +383,6 @@ object DiaryAssistant {
     }
 
     private fun daysTo(date: Long, now: Long) = ((startOfDay(date) - startOfDay(now)) / DAY).toInt()
-
-    private fun strength(r: Double) = when {
-        abs(r) >= 0.7 -> "сильная"
-        abs(r) >= 0.5 -> "заметная"
-        else -> "слабая"
-    }
-
-    private fun lag(weeks: Int) = if (weeks == 0) "в ту же неделю" else "через $weeks нед."
-
-    private fun days(n: Int) = plural(n, "дню", "дням", "дням")
 
     private fun date(millis: Long) = SimpleDateFormat("d MMMM", Locale("ru")).format(Date(millis))
 

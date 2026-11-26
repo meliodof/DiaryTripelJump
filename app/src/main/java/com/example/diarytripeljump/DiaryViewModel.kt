@@ -288,40 +288,6 @@ class DiaryViewModel(
     val bodyMeasurements: StateFlow<List<BodyMeasurement>> = repository.getBodyMeasurements()
         .stateIn(viewModelScope, AppSharing, emptyList())
 
-    // --- Советы по данным дневника (см. [AdviceEngine]) ---
-    private val _dismissedAdvice = MutableStateFlow(preferences.dismissedAdvice)
-
-    /** Скрытые с главной советы: в аналитике они остаются и их можно вернуть. */
-    val dismissedAdvice: StateFlow<Set<String>> = _dismissedAdvice
-
-    /** Все советы по данным дневника, важные первыми — для раздела аналитики. */
-    val allAdvice: StateFlow<List<Advice>> =
-        combine(allTrainingsWithExercises, allCompetitions, records, goals, bodyMeasurements) { t, c, r, g, b ->
-            AdviceEngine.build(AdviceInput(t, c, r, g, b))
-        }
-            .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, AppSharing, emptyList())
-
-    /** Советы для главного экрана: без скрытых пользователем. */
-    val advice: StateFlow<List<Advice>> = combine(allAdvice, _dismissedAdvice) { list, dismissed ->
-        list.filter { it.id !in dismissed }
-    }.stateIn(viewModelScope, AppSharing, emptyList())
-
-    /** «Понятно»: совет скрывается с главной, пока ситуация не изменится (у новой ситуации другой id). */
-    fun dismissAdvice(advice: Advice) {
-        // хранятся только недавние: старые id уже не встретятся
-        val changed = (_dismissedAdvice.value + advice.id).toList().takeLast(200).toSet()
-        preferences.dismissedAdvice = changed
-        _dismissedAdvice.value = changed
-    }
-
-    /** Вернуть скрытый совет на главную. */
-    fun restoreAdvice(advice: Advice) {
-        val changed = _dismissedAdvice.value - advice.id
-        preferences.dismissedAdvice = changed
-        _dismissedAdvice.value = changed
-    }
-
     // --- Помощник «Спросить дневник» (см. [DiaryAssistant]) ---
     private val _assistantMessages = MutableStateFlow<List<AssistantMessage>>(emptyList())
 
@@ -335,8 +301,8 @@ class DiaryViewModel(
         _assistantMessages.value = (_assistantMessages.value + AssistantMessage(id, true, q)).takeLast(40)
         viewModelScope.launch(Dispatchers.Default) {
             val input = AssistantInput(
-                records = records.value, insights = insights.value, advice = allAdvice.value,
-                trainings = allTrainingsWithExercises.value, competitions = allCompetitions.value, goals = goals.value
+                records = records.value, trainings = allTrainingsWithExercises.value, competitions = allCompetitions.value,
+                goals = goals.value, series = analyticsSeries.value
             )
             val answer = DiaryAssistant.answer(q, input)
             _assistantMessages.value = (_assistantMessages.value + AssistantMessage(id + 1, false, answer.text, answer)).takeLast(40)
@@ -359,55 +325,13 @@ class DiaryViewModel(
             ChartData.buildSeries(exercises, manual, starts, body, runUp)
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, AppSharing, emptyList())
 
-    // --- Прогноз (см. [Insights]) ---
-    private val _pinnedForecasts = MutableStateFlow(preferences.pinnedForecasts)
-
-    /** Показатели, по которым пользователь сам попросил прогноз: id показателя и через сколько недель (0 — к старту). */
-    val pinnedForecasts: StateFlow<List<Pair<String, Int>>> = _pinnedForecasts
-
-    fun addForecast(seriesId: String, weeks: Int) {
-        val changed = (_pinnedForecasts.value.filterNot { it.first == seriesId } + (seriesId to weeks)).takeLast(10)
-        preferences.pinnedForecasts = changed
-        _pinnedForecasts.value = changed
-    }
-
-    fun removeForecast(seriesId: String) {
-        val changed = _pinnedForecasts.value.filterNot { it.first == seriesId }
-        preferences.pinnedForecasts = changed
-        _pinnedForecasts.value = changed
-    }
-
-    /** Прогнозы к старту, срокам целей и по выбранным показателям, связи упражнений с тройным. */
-    val insights: StateFlow<InsightsResult> =
-        combine(
-            combine(records, tripleJumpStartResults, allCompetitions, goals) { r, s, c, g -> listOf(r, s, c, g) },
-            athleteProfile, analyticsSeries, _pinnedForecasts
-        ) { base, profile, series, pinned ->
-            @Suppress("UNCHECKED_CAST")
-            val r = base[0] as List<RecordSummary>
-            @Suppress("UNCHECKED_CAST")
-            val starts = base[1] as List<StartResultUi>
-            @Suppress("UNCHECKED_CAST")
-            val comps = base[2] as List<Competition>
-            @Suppress("UNCHECKED_CAST")
-            val g = base[3] as List<ExerciseGoal>
-            val byId = series.associateBy { it.id }
-            Insights.build(
-                r, starts.map { RecordPoint(it.competition.date, it.best, true) }, comps, g,
-                birthDate = profile?.birthDate, profilePb = profile?.customPbMeters,
-                custom = pinned.mapNotNull { (id, weeks) -> byId[id]?.let { it to weeks } }
-            )
-        }
-            .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, AppSharing, InsightsResult(emptyList(), emptyList()))
-
     /**
-     * Данные виджета на рабочий стол: ближайший старт, прогноз и рекорд. Пауза отсекает пустые значения при запуске,
+     * Данные виджета на рабочий стол: ближайший старт и рекорды. Пауза отсекает пустые значения при запуске,
      * пока база ещё не прочитана, — иначе виджет на мгновение показал бы «стартов нет».
      */
     @OptIn(kotlinx.coroutines.FlowPreview::class)
     val widgetSnapshot: Flow<WidgetSnapshot> =
-        combine(records, allCompetitions, insights) { r, c, i -> WidgetSnapshot.of(r, c, i, System.currentTimeMillis()) }
+        combine(records, allCompetitions) { r, c -> WidgetSnapshot.of(r, c, System.currentTimeMillis()) }
             .debounce(1_500)
             .distinctUntilChanged()
 

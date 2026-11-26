@@ -600,7 +600,7 @@ fun RecordCard(
 }
 
 /** Все показатели рекорда для формы редактирования. */
-private fun RecordSummary.toRecordInput() = NewRecordInput(
+fun RecordSummary.toRecordInput() = NewRecordInput(
     eventName = name,
     result = best,
     unit = unit,
@@ -989,6 +989,7 @@ fun formatResultValue(value: Double, unit: ResultUnit): String {
         ResultUnit.M -> String.format(Locale.getDefault(), "%.2f м", value)
         ResultUnit.REPS -> "${value.toInt()} повторений"
         ResultUnit.SECONDS -> String.format(Locale.getDefault(), "%.2f сек", value)
+        ResultUnit.NONE -> ""
     }
 }
 

@@ -59,16 +59,6 @@ class AssistantModelTest {
         assertTrue(NoteTagger.tags("больше скорости").isEmpty())
     }
 
-    @Test
-    fun painAdvice_fromModelOnly() {
-        // ни одного ключевого слова: «побаливает», «неприятно» — находит только модель
-        fun t(id: Long, daysAgo: Int, note: String) = TrainingWithExercises(TrainingSession(id = id, date = now - daysAgo * day, notes = note), emptyList())
-        val advice = AdviceEngine.build(
-            AdviceInput(listOf(t(1, 1, "колено чет побаливает"), t(2, 3, "неприятно в стопе"), t(3, 5, "все хорошо")), emptyList(), emptyList(), emptyList(), emptyList(), now)
-        )
-        assertTrue(advice.any { it.id.startsWith("pain") })
-    }
-
     private fun record(name: String, unit: ResultUnit, points: List<RecordPoint>, lower: Boolean = false) = RecordSummary(
         key = "ex|$name", name = name, displayName = name, unit = unit, isSingleLeg = false, legSide = null,
         isAnti = false, isCompetition = false, category = "Силовые", isIndoor = false, weather = null,
@@ -80,7 +70,7 @@ class AssistantModelTest {
     private val squat = record("Приседания со штангой", ResultUnit.KG, (0 until 10).map { RecordPoint(now - (60 - it * 6) * day, 100.0 + it * 2, false) })
     private val sprint = record("Бег 30 м", ResultUnit.SECONDS, (0 until 6).map { RecordPoint(now - (50 - it * 8) * day, 4.3 - it * 0.02, false) }, lower = true)
     private val input = AssistantInput(
-        records = listOf(squat, sprint), insights = InsightsResult(emptyList(), emptyList()), advice = emptyList(),
+        records = listOf(squat, sprint),
         trainings = listOf(TrainingWithExercises(TrainingSession(id = 1, date = now - day, durationMinutes = 90, notes = "колено ноет"), emptyList())),
         competitions = listOf(Competition(id = 1, name = "Первенство города", date = now + 10 * day)), goals = emptyList(), now = now
     )
@@ -110,5 +100,14 @@ class AssistantModelTest {
         assertEquals(AssistantIntent.HEALTH, health.intent)
         assertTrue(health.text, health.text.contains("боль"))
         assertTrue(DiaryAssistant.answer("какая погода завтра", input).text.startsWith("Я отвечаю только"))
+    }
+
+    @Test
+    fun forecastQuestion_answeredWithFactsNotForecast() {
+        // прогноза в дневнике нет: на вопрос о прогнозе — факты подготовки и переход к разделу «Подготовка к старту»
+        val a = DiaryAssistant.answer("сколько я прыгну на старте", input)
+        assertEquals(AssistantIntent.FORECAST, a.intent)
+        assertTrue(a.text, a.text.startsWith("Прогноз результата дневник не строит"))
+        assertEquals("analytics/preparation", a.route)
     }
 }

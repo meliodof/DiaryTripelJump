@@ -14,6 +14,28 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.drawText
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Surface
 import androidx.compose.ui.text.rememberTextMeasurer
 import com.example.diarytripeljump.ui.components.Camera3D
 import com.example.diarytripeljump.ui.components.V3
@@ -115,7 +137,7 @@ import com.example.diarytripeljump.data.VisualizationConfig
 import com.example.diarytripeljump.data.formatNumber
 import com.example.diarytripeljump.ui.components.AppCard
 import com.example.diarytripeljump.ui.components.pluralRu
-import com.example.diarytripeljump.data.AdviceKind
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Lightbulb
 import com.example.diarytripeljump.ui.components.ChartWindow
 import com.example.diarytripeljump.ui.components.pinchZoom
@@ -160,13 +182,12 @@ fun AnalyticsScreen(
     viewModel: DiaryViewModel,
     onOpenProfile: () -> Unit,
     onOpenVisualization: () -> Unit,
-    onOpenAdvice: () -> Unit = {},
+    onOpenPreparation: () -> Unit = {},
+    onOpenAssistant: () -> Unit = {},
     onOpenRunUp: () -> Unit = {}
 ) {
     val cs = MaterialTheme.colorScheme
     val athleteProfile by viewModel.athleteProfile.collectAsState()
-    val advice by viewModel.allAdvice.collectAsState()
-    val insights by viewModel.insights.collectAsState()
     val trainings by viewModel.allTrainingsWithExercises.collectAsState()
     val competitions by viewModel.allCompetitions.collectAsState()
     val now = remember { System.currentTimeMillis() }
@@ -204,33 +225,22 @@ fun AnalyticsScreen(
                     }
                 }
             }
-            item(key = "advice") {
-                val risks = advice.count { it.kind == AdviceKind.RISK }
-                AppCard(modifier = Modifier.coachTarget("analytics.advice"), onClick = onOpenAdvice) {
+            item(key = "preparation") {
+                val last = remember(competitions) { com.example.diarytripeljump.data.PrepAnalysis.starts(competitions, now).firstOrNull() }
+                AppCard(modifier = Modifier.coachTarget("analytics.preparation"), onClick = onOpenPreparation) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        IconBadge(icon = Icons.Default.Lightbulb, tint = cs.tertiary, size = 48.dp, iconSize = 26.dp)
+                        IconBadge(icon = Icons.Default.EmojiEvents, tint = cs.tertiary, size = 48.dp, iconSize = 26.dp)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Советы и прогноз", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
-                            // прогноз тройного — главное, что спортсмен хочет увидеть сразу
-                            insights.forecasts.firstOrNull { it.key == "main-jump" }?.let { f ->
-                                Text(
-                                    "Тройной ${f.targetLabel.substringBefore(',')}: ≈ ${com.example.diarytripeljump.data.formatRecordValue(f.value, f.unit)}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = cs.primary
-                                )
-                            }
+                            Text("Подготовка к старту", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                             Text(
-                                when {
-                                    advice.isEmpty() -> "Прогноз результата, что влияет на прыжок, советы по разбегу, целям и нагрузке"
-                                    risks > 0 -> "${advice.size} ${pluralRu(advice.size, "совет", "совета", "советов")}, важных: $risks"
-                                    else -> "${advice.size} ${pluralRu(advice.size, "совет", "совета", "советов")} по данным дневника"
-                                },
+                                last?.let { "Что было в подготовке к «${it.competition.name}» и чем она отличалась от подготовки к лучшему старту" }
+                                    ?: "Нагрузка, разбег и показатели перед стартом; сравнение подготовок",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (risks > 0) cs.error else cs.onSurfaceVariant
+                                color = cs.onSurfaceVariant
                             )
                         }
                     }
@@ -249,6 +259,25 @@ fun AnalyticsScreen(
                             Text(
                                 lastRunUp?.let { "Последняя тренировка: точно ${it.hits}, заступов ${it.fouls}, недоступов ${it.shorts}" }
                                     ?: "Где попытки с разбега легли относительно бруска",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+            item(key = "assistant") {
+                AppCard(modifier = Modifier.coachTarget("analytics.assistant"), onClick = onOpenAssistant) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        IconBadge(icon = Icons.Default.Lightbulb, tint = cs.secondary, size = 48.dp, iconSize = 26.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Спросить дневник", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+                            Text(
+                                "Итоги недели, рекорды, упражнение, нагрузка, заметки — ответ по вашим данным",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant
                             )
@@ -432,6 +461,11 @@ private fun ChartCard(
         }
     }
     val unitOverride = if (chart.aggregation == Aggregation.WEEK_COUNT) "попыток" else null
+    // на весь экран: состояние переживает поворот экрана
+    var fullscreen by rememberSaveable(chart.id) { mutableStateOf(false) }
+    val draw: @Composable (Dp) -> Unit = { height ->
+        MultiSeriesChart(plots, chart.mode, chart.fromZero, chart.byOrder || chart.aggregation == Aggregation.EACH, unitOverride, chart.kind, height)
+    }
 
     AppCard(modifier = Modifier.coachTarget("viz.chart")) {
         Column(modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -444,8 +478,15 @@ private fun ChartCard(
                         color = cs.onSurfaceVariant
                     )
                 }
+                if (plots.isNotEmpty()) {
+                    IconButton(onClick = { fullscreen = true }, modifier = Modifier.coachTarget("viz.fullscreen")) {
+                        Icon(Icons.Default.OpenInFull, contentDescription = "На весь экран", tint = cs.onSurfaceVariant)
+                    }
+                }
                 IconButton(onClick = onSettings) { Icon(Icons.Default.Tune, contentDescription = "Настроить график", tint = cs.onSurfaceVariant) }
             }
+            // итог за период по первому показателю: последнее значение и изменение, зелёным — к лучшему
+            plots.firstOrNull()?.let { SummaryLine(it, unitOverride) }
             Column(modifier = Modifier.padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 when {
                     chosen.isEmpty() -> Text(
@@ -460,7 +501,7 @@ private fun ChartCard(
                         color = cs.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 24.dp)
                     )
-                    else -> MultiSeriesChart(plots, chart.mode, chart.fromZero, chart.byOrder || chart.aggregation == Aggregation.EACH, unitOverride, chart.kind)
+                    else -> draw(220.dp)
                 }
                 // при одном показателе название уже в заголовке, отдельная строка нужна только для нескольких
                 chosen.forEachIndexed { index, style ->
@@ -502,11 +543,101 @@ private fun ChartCard(
             }
         }
     }
+
+    if (fullscreen && plots.isNotEmpty()) {
+        FullscreenChart(title = chart.title, plots = plots, unitOverride = unitOverride, onClose = { fullscreen = false }, draw = draw)
+    }
+}
+
+/** Итог показателя за период: последнее значение и изменение от первой точки — зелёным к лучшему, красным к худшему. */
+@Composable
+private fun SummaryLine(plot: Plot, unitOverride: String?) {
+    val cs = MaterialTheme.colorScheme
+    val s = ChartData.summary(plot.points.map { it.raw }, plot.series.lowerIsBetter) ?: return
+    val unit = unitOverride ?: plot.series.unit
+    val dec = if (unitOverride != null) 0 else ChartData.maxDecimals(plot.series.unit)
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("${ChartData.formatTrim(s.last, dec)} $unit", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+        if (s.improved != null) {
+            val good = s.improved
+            val color = if (good) Color(0xFF1F9D61) else cs.error
+            val sign = if (s.change > 0) "+" else "−"
+            val pct = s.changePercent?.let { " (${if (it > 0) "+" else "−"}${ChartData.formatTrim(abs(it), 1)} %)" } ?: ""
+            Surface(shape = RoundedCornerShape(8.dp), color = color.copy(alpha = 0.14f), modifier = Modifier.padding(bottom = 4.dp)) {
+                Text(
+                    "${if (good) "▲" else "▼"} $sign${ChartData.formatTrim(abs(s.change), dec)} $unit$pct",
+                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = color,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
+        Text("за период", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+    }
 }
 
 /**
- * График нескольких показателей: сетка, подсказка со значениями под пальцем и масштаб.
- * Кнопки лупы приближают график, ползунок под ним двигает видимое окно.
+ * График на весь экран: тот же график крупно, со всеми показателями и итогами. Кнопка поворота переводит экран
+ * в альбомную ориентацию (длинная история читается лучше), при закрытии ориентация возвращается.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FullscreenChart(title: String, plots: List<Plot>, unitOverride: String?, onClose: () -> Unit, draw: @Composable (Dp) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    var landscape by rememberSaveable { mutableStateOf(false) }
+    DisposableEffect(landscape) {
+        val activity = context.findActivity()
+        val before = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        onDispose { if (landscape) activity?.requestedOrientation = before }
+    }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(modifier = Modifier.fillMaxSize(), color = cs.surface) {
+            Column(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Закрыть") }
+                    Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { landscape = !landscape }) {
+                        Icon(Icons.Default.ScreenRotation, contentDescription = if (landscape) "Вертикально" else "Горизонтально")
+                    }
+                }
+                plots.firstOrNull()?.let { SummaryLine(it, unitOverride) }
+                BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    // график занимает всё место, кроме луп внизу
+                    draw((maxHeight - 56.dp).coerceAtLeast(160.dp))
+                }
+                // легенда: цвет, показатель, лучший и средний за период
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    plots.forEach { plot ->
+                        val s = ChartData.summary(plot.points.map { it.raw }, plot.series.lowerIsBetter)
+                        val dec = if (unitOverride != null) 0 else ChartData.maxDecimals(plot.series.unit)
+                        val unit = unitOverride ?: plot.series.unit
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(plot.color))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                plot.series.title + (s?.let { " · лучший ${ChartData.formatTrim(it.best, dec)} $unit · средний ${ChartData.formatTrim(it.average, dec)} $unit" } ?: ""),
+                                style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/**
+ * График нескольких показателей в современном виде: плавные линии с градиентной заливкой, «круглые» деления
+ * шкалы прямо на сетке, несколько дат по оси времени, отметка последнего значения и плавающая подсказка
+ * у пальца со значениями всех показателей. Масштаб — двумя пальцами или лупами, ползунок двигает окно.
+ * [chartHeight] — высота области графика (на весь экран она больше), [compact] убирает лупы и ползунок.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -516,30 +647,37 @@ private fun MultiSeriesChart(
     fromZero: Boolean,
     byOrder: Boolean,
     unitOverride: String?,
-    kind: ChartKind = ChartKind.LINE
+    kind: ChartKind = ChartKind.LINE,
+    chartHeight: Dp = 220.dp,
+    compact: Boolean = false
 ) {
     if (kind == ChartKind.THREE_D) {
-        Chart3D(plots, mode, unitOverride)
+        Chart3D(plots, mode, unitOverride, chartHeight + 40.dp)
         return
     }
     val cs = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
     val reveal = remember(plots) { Animatable(0f) }
-    LaunchedEffect(plots) { reveal.animateTo(1f, tween(durationMillis = 700, easing = FastOutSlowInEasing)) }
+    LaunchedEffect(plots) { reveal.animateTo(1f, tween(durationMillis = 750, easing = FastOutSlowInEasing)) }
     var scrub by remember(plots) { mutableStateOf<Float?>(null) }
-    // масштаб: двумя пальцами, как фотографию, или лупами под графиком
     val window = remember { ChartWindow() }
+    var boxWidth by remember { mutableStateOf(0) }
+    var tipWidth by remember { mutableStateOf(0) }
 
     val positions = remember(plots, byOrder) { ChartData.positions(plots.flatMap { p -> p.points.map { it.date } }, byOrder) }
     fun screenOf(date: Long): Float = window.screen(positions[date] ?: 0f)
     // шкала по точкам, которые видны в окне: при приближении график растягивается и по высоте
     val inWindow = plots.flatMap { p -> p.points.filter { screenOf(it.date) in -0.001f..1.001f } }.ifEmpty { plots.flatMap { it.points } }
     val (low, high) = ChartData.yBounds(inWindow.map { it.value }, mode, fromZero)
-    val span = high - low
-    val pad = 0.08
-    // цена деления растёт с приближением: до сотых секунды, граммов и сотых сантиметра
+    val padShare = 0.10
+    val lowP = low - (high - low) * padShare
+    val highP = high + (high - low) * padShare
+    val ticks = ChartData.niceTicks(lowP, highP, if (chartHeight > 300.dp) 7 else 5)
+    val tickStep = if (ticks.size > 1) ticks[1] - ticks[0] else high - low
     val unitDecimals = if (unitOverride != null) 0 else plots.maxOf { ChartData.maxDecimals(it.series.unit) }
-    val decimals = ChartData.axisDecimals(span, if (mode == ChartMode.ABSOLUTE) unitDecimals else 1)
+    val decimals = ChartData.axisDecimals(tickStep * 4, if (mode == ChartMode.ABSOLUTE) unitDecimals else 1)
 
     fun valueLabel(v: Double): String = when (mode) {
         ChartMode.ABSOLUTE -> ChartData.formatFixed(v, decimals)
@@ -550,141 +688,188 @@ private fun MultiSeriesChart(
 
     val dates = positions.keys.sorted()
     val windowDates = dates.filter { screenOf(it) in -0.001f..1.001f }.ifEmpty { dates }
+    val axisStyle = TextStyle(fontSize = 10.sp, color = cs.onSurfaceVariant)
+    // поле слева под подписи шкалы — по самой широкой подписи
+    val labelWidth = remember(ticks, decimals, mode) { ticks.maxOfOrNull { measurer.measure(valueLabel(it), axisStyle).size.width } ?: 0 }
+    val leftPad = with(density) { labelWidth.toDp() } + 8.dp
+    val bottomPad = 20.dp
+    val inset = 8.dp
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(modifier = Modifier.fillMaxWidth().height(48.dp)) {
-            val picked = scrub?.let { s -> plots.mapNotNull { p -> nearest(p.points, s)?.let { p to it } } }
-            if (!picked.isNullOrEmpty()) {
-                Column {
-                    Text(shortDate(picked.first().second.date), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        picked.forEach { (plot, point) ->
-                            Text(
-                                "${ChartData.formatTrim(point.raw, if (unitOverride != null) 0 else ChartData.maxDecimals(plot.series.unit))} ${unitOverride ?: plot.series.unit}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = plot.color
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Row {
-            Column(modifier = Modifier.height(200.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                // подписи на уровне линий сетки
-                listOf(1.0, 0.75, 0.5, 0.25, 0.0).forEach { share ->
-                    val v = low + span * (share - pad) / (1 - 2 * pad)
-                    Text(valueLabel(v), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                }
-            }
-            Spacer(modifier = Modifier.width(6.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().height(chartHeight).onSizeChanged { boxWidth = it.width }) {
             Canvas(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(200.dp)
-                    .pinchZoom(window, inset = 10.dp, onZoom = { scrub = null })
-                    .pointerInput(plots) {
-                        val inset = 10.dp.toPx()
-                        detectTapGestures(
-                            // двойное нажатие возвращает весь график
-                            onDoubleTap = { window.reset(); scrub = null }
-                        ) { offset ->
-                            scrub = ((offset.x - inset) / (size.width - 2 * inset)).coerceIn(0f, 1f)
+                    .fillMaxSize()
+                    .pinchZoom(window, inset = inset + leftPad, onZoom = { scrub = null })
+                    .pointerInput(plots, leftPad) {
+                        val l = (leftPad + inset).toPx(); val r = inset.toPx()
+                        detectTapGestures(onDoubleTap = { window.reset(); scrub = null }) { offset ->
+                            val s = ((offset.x - l) / (size.width - l - r)).coerceIn(0f, 1f)
+                            scrub = if (scrub != null && abs(scrub!! - s) < 0.02f) null else s
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                     }
-                    .pointerInput(plots) {
-                        val inset = 10.dp.toPx()
+                    .pointerInput(plots, leftPad) {
+                        val l = (leftPad + inset).toPx(); val r = inset.toPx()
                         // только горизонтальное движение: вертикальное остаётся прокруткой экрана
                         detectHorizontalDragGestures { change, _ ->
-                            scrub = ((change.position.x - inset) / (size.width - 2 * inset)).coerceIn(0f, 1f)
+                            scrub = ((change.position.x - l) / (size.width - l - r)).coerceIn(0f, 1f)
                         }
                     }
             ) {
-                // отступ по краям: крайние точки рисуются целиком
-                val inset = 10.dp.toPx()
-                val w = size.width
-                val h = size.height
-                fun x(date: Long) = inset + screenOf(date) * (w - 2 * inset)
-                fun y(v: Double) = h - ((pad + (v - low) / span * (1 - 2 * pad)) * h).toFloat()
+                val left = leftPad.toPx()
+                val top = 6.dp.toPx()
+                val plotW = size.width - left
+                val plotH = size.height - bottomPad.toPx() - top
+                val ins = inset.toPx()
+                fun x(date: Long) = left + ins + screenOf(date) * (plotW - 2 * ins)
+                fun y(v: Double) = top + ((1 - (v - lowP) / (highP - lowP)) * plotH).toFloat()
 
-                repeat(5) { i ->
-                    val gy = h * i / 4f
-                    drawLine(cs.outlineVariant, Offset(0f, gy), Offset(w, gy), strokeWidth = 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)))
+                // сетка: тонкие сплошные линии на «круглых» значениях, подписи у самих линий
+                ticks.forEach { v ->
+                    val gy = y(v)
+                    drawLine(cs.outlineVariant.copy(alpha = 0.55f), Offset(left, gy), Offset(size.width, gy), strokeWidth = 1f)
+                    val t = measurer.measure(valueLabel(v), axisStyle)
+                    drawText(t, topLeft = Offset(left - 6.dp.toPx() - t.size.width, gy - t.size.height / 2))
                 }
                 if (mode == ChartMode.CHANGE && low < 0 && high > 0) {
-                    drawLine(cs.outline, Offset(0f, y(0.0)), Offset(w, y(0.0)), strokeWidth = 1.5f)
+                    drawLine(cs.outline, Offset(left, y(0.0)), Offset(size.width, y(0.0)), strokeWidth = 1.5f)
+                }
+                // ось времени: несколько дат равномерно
+                val dateLabels = ChartData.dateTicks(windowDates, if (size.width > 900f) 5 else 3)
+                dateLabels.forEach { d ->
+                    val t = measurer.measure(shortDate(d), axisStyle)
+                    val px = x(d).coerceIn(left + t.size.width / 2f, size.width - t.size.width / 2f)
+                    drawText(t, topLeft = Offset(px - t.size.width / 2f, size.height - t.size.height))
                 }
 
-                // при приближении всё, что за краями окна, обрезается
-                // основание столбцов и заливки: ноль, если он на шкале, иначе низ графика
-                val baseY = if (low <= 0.0 && high >= 0.0) y(0.0) else h
-                clipRect(left = 0f, right = w * reveal.value) {
+                val baseY = if (lowP <= 0.0 && highP >= 0.0) y(0.0) else top + plotH
+                clipRect(left = left, top = 0f, right = left + (size.width - left) * reveal.value, bottom = size.height) {
                     when (kind) {
                         ChartKind.BAR -> {
                             // столбцы показателей одного дня стоят рядом; ширина — по самому узкому промежутку между датами
                             val xs = plots.flatMap { p -> p.points.map { x(it.date) } }.distinct().sorted()
-                            val gap = xs.zipWithNext { a, b -> b - a }.filter { it > 0.5f }.minOrNull() ?: (w - 2 * inset)
-                            val slot = (gap * 0.8f).coerceIn(3.dp.toPx(), 36.dp.toPx())
+                            val gap = xs.zipWithNext { a, b -> b - a }.filter { it > 0.5f }.minOrNull() ?: (plotW - 2 * ins)
+                            val slot = (gap * 0.75f).coerceIn(3.dp.toPx(), 34.dp.toPx())
                             val bw = slot / plots.size
+                            val radius = (bw * 0.35f).coerceAtMost(6.dp.toPx())
                             plots.forEachIndexed { k, plot ->
                                 plot.points.forEach { p ->
-                                    val left = x(p.date) - slot / 2 + k * bw
-                                    val top = minOf(y(p.value), baseY)
-                                    drawRect(plot.color, topLeft = Offset(left, top), size = Size(bw * 0.9f, abs(baseY - y(p.value)).coerceAtLeast(1f)))
+                                    val l = x(p.date) - slot / 2 + k * bw
+                                    val topY = minOf(y(p.value), baseY)
+                                    val h = abs(baseY - y(p.value)).coerceAtLeast(1f)
+                                    drawRoundRect(
+                                        brush = Brush.verticalGradient(listOf(plot.color, plot.color.copy(alpha = 0.55f)), startY = topY, endY = topY + h),
+                                        topLeft = Offset(l, topY), size = Size(bw * 0.86f, h), cornerRadius = CornerRadius(radius, radius)
+                                    )
                                 }
                             }
                         }
                         else -> plots.forEach { plot ->
                             val style = plot.style
-                            fun trace(path: Path, startAtBase: Boolean) {
-                                plot.points.forEachIndexed { i, p ->
+                            val pts = plot.points
+                            val xs = FloatArray(pts.size) { x(pts[it].date) }
+                            val ys = FloatArray(pts.size) { y(pts[it].value) }
+                            // плавная линия через точки без «выбросов»; ступенька — как раньше, значение держится до следующей точки
+                            val slopes = if (kind == ChartKind.STEP) null else ChartData.monotoneSlopes(xs, ys)
+                            fun trace(path: Path) {
+                                path.moveTo(xs[0], ys[0])
+                                for (i in 1 until pts.size) {
+                                    val dx = xs[i] - xs[i - 1]
                                     when {
-                                        i == 0 && startAtBase -> { path.moveTo(x(p.date), baseY); path.lineTo(x(p.date), y(p.value)) }
-                                        i == 0 -> path.moveTo(x(p.date), y(p.value))
-                                        // ступенька: значение держится до следующей точки — так видно, сколько держался рекорд
-                                        kind == ChartKind.STEP -> { path.lineTo(x(p.date), y(plot.points[i - 1].value)); path.lineTo(x(p.date), y(p.value)) }
-                                        else -> path.lineTo(x(p.date), y(p.value))
+                                        kind == ChartKind.STEP -> { path.lineTo(xs[i], ys[i - 1]); path.lineTo(xs[i], ys[i]) }
+                                        slopes == null || dx <= 0.5f -> path.lineTo(xs[i], ys[i])
+                                        else -> path.cubicTo(
+                                            xs[i - 1] + dx / 3, ys[i - 1] + slopes[i - 1] * dx / 3,
+                                            xs[i] - dx / 3, ys[i] - slopes[i] * dx / 3,
+                                            xs[i], ys[i]
+                                        )
                                     }
                                 }
                             }
-                            val path = Path().also { trace(it, startAtBase = false) }
-                            if (kind == ChartKind.AREA && plot.points.size > 1) {
-                                val area = Path().also { trace(it, startAtBase = true) }
-                                area.lineTo(x(plot.points.last().date), baseY)
-                                area.close()
-                                drawPath(area, plot.color.copy(alpha = 0.18f))
+                            val drawLineToo = kind != ChartKind.LINE || style.style != LineStyle.POINTS
+                            if (pts.size > 1 && drawLineToo) {
+                                val line = Path().also { trace(it) }
+                                // мягкая заливка под линией: у «областей» ярче, у одной линии — лёгкая
+                                val fillAlpha = when {
+                                    kind == ChartKind.AREA -> 0.32f
+                                    plots.size == 1 -> 0.16f
+                                    else -> 0f
+                                }
+                                if (fillAlpha > 0f) {
+                                    val area = Path().also { trace(it) }
+                                    area.lineTo(xs.last(), baseY); area.lineTo(xs.first(), baseY); area.close()
+                                    drawPath(area, Brush.verticalGradient(listOf(plot.color.copy(alpha = fillAlpha), plot.color.copy(alpha = 0f)), startY = ys.min(), endY = baseY))
+                                }
+                                drawPath(line, plot.color, style = Stroke(width = style.width.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                             }
-                            if ((kind != ChartKind.LINE || style.style != LineStyle.POINTS) && plot.points.size > 1) {
-                                drawPath(path, plot.color, style = Stroke(width = style.width.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                            // точки: если так выбрано, если их немного или точка одна
+                            val showDots = (kind == ChartKind.LINE && style.style != LineStyle.LINE) || pts.size == 1 || (pts.size <= 24 && kind != ChartKind.STEP)
+                            if (showDots) pts.indices.forEach { i ->
+                                drawCircle(cs.surface, radius = (style.width + 1.6f).dp.toPx(), center = Offset(xs[i], ys[i]))
+                                drawCircle(plot.color, radius = (style.width + 0.6f).dp.toPx(), center = Offset(xs[i], ys[i]))
                             }
-                            if ((kind == ChartKind.LINE && style.style != LineStyle.LINE) || plot.points.size == 1) {
-                                plot.points.forEach { p -> drawCircle(plot.color, radius = (style.width + 1.5f).dp.toPx(), center = Offset(x(p.date), y(p.value))) }
-                            }
+                            // последнее значение — точка с ореолом
+                            val lastC = Offset(xs.last(), ys.last())
+                            drawCircle(plot.color.copy(alpha = 0.22f), radius = 9.dp.toPx(), center = lastC)
+                            drawCircle(cs.surface, radius = 5.dp.toPx(), center = lastC)
+                            drawCircle(plot.color, radius = 3.5.dp.toPx(), center = lastC)
                         }
                     }
                 }
 
                 scrub?.let { s ->
-                    val sx = inset + s * (w - 2 * inset)
-                    drawLine(cs.onSurfaceVariant, Offset(sx, 0f), Offset(sx, h), strokeWidth = 1.dp.toPx())
+                    val sx = left + ins + s * (plotW - 2 * ins)
+                    drawLine(cs.onSurfaceVariant.copy(alpha = 0.7f), Offset(sx, top), Offset(sx, top + plotH), strokeWidth = 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
                     plots.forEach { plot ->
                         nearest(plot.points, s)?.let { p ->
                             val c = Offset(x(p.date), y(p.value))
-                            drawCircle(cs.surface, radius = 7.dp.toPx(), center = c)
-                            drawCircle(plot.color, radius = 4.5.dp.toPx(), center = c)
+                            drawCircle(plot.color.copy(alpha = 0.25f), radius = 11.dp.toPx(), center = c)
+                            drawCircle(cs.surface, radius = 6.dp.toPx(), center = c)
+                            drawCircle(plot.color, radius = 4.dp.toPx(), center = c)
+                        }
+                    }
+                }
+            }
+            // плавающая подсказка: дата и значения всех показателей у вертикальной линии
+            val picked = scrub?.let { s -> plots.mapNotNull { p -> nearest(p.points, s)?.let { p to it } } }
+            if (!picked.isNullOrEmpty()) {
+                val s = scrub ?: 0f
+                val leftPx = with(density) { (leftPad + inset).toPx() }
+                val sx = leftPx + s * (boxWidth - leftPx - with(density) { inset.toPx() })
+                val tipX = (sx - tipWidth / 2f).coerceIn(with(density) { leftPad.toPx() }, (boxWidth - tipWidth).toFloat().coerceAtLeast(0f))
+                Surface(
+                    modifier = Modifier
+                        .offset { IntOffset(tipX.toInt(), 0) }
+                        .onSizeChanged { tipWidth = it.width },
+                    shape = RoundedCornerShape(10.dp),
+                    color = cs.inverseSurface.copy(alpha = 0.92f),
+                    shadowElevation = 4.dp
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text(shortDate(picked.first().second.date), style = MaterialTheme.typography.labelSmall, color = cs.inverseOnSurface.copy(alpha = 0.8f))
+                        picked.forEach { (plot, point) ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(plot.color))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "${ChartData.formatTrim(point.raw, if (unitOverride != null) 0 else ChartData.maxDecimals(plot.series.unit))} ${unitOverride ?: plot.series.unit}",
+                                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = cs.inverseOnSurface
+                                )
+                                if (plots.size > 1) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(plot.series.title, style = MaterialTheme.typography.labelSmall, color = cs.inverseOnSurface.copy(alpha = 0.75f),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp))
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        Row(modifier = Modifier.fillMaxWidth().padding(start = 40.dp)) {
-            Text(shortDate(windowDates.first()), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
-            Text(shortDate(windowDates.last()), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-        }
         // масштаб: пальцы или лупы меняют приближение, ползунок двигает окно по времени
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!compact || window.isZoomed) Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { window.zoomBy(0.5f, focus = 1f); scrub = null }, enabled = window.isZoomed) {
                 Icon(Icons.Default.ZoomOut, contentDescription = "Отдалить")
             }
@@ -693,11 +878,7 @@ private fun MultiSeriesChart(
                 Icon(Icons.Default.ZoomIn, contentDescription = "Приблизить")
             }
             if (window.isZoomed) {
-                Slider(
-                    value = window.slider,
-                    onValueChange = { window.slider = it; scrub = null },
-                    modifier = Modifier.weight(1f)
-                )
+                Slider(value = window.slider, onValueChange = { window.slider = it; scrub = null }, modifier = Modifier.weight(1f))
             }
         }
     }
@@ -708,7 +889,7 @@ private fun MultiSeriesChart(
  * Поворачивается пальцем (влево-вправо и наклон), двойное нажатие возвращает исходный вид.
  */
 @Composable
-private fun Chart3D(plots: List<Plot>, mode: ChartMode, unitOverride: String?) {
+private fun Chart3D(plots: List<Plot>, mode: ChartMode, unitOverride: String?, chartHeight: Dp = 260.dp) {
     val cs = MaterialTheme.colorScheme
     var yaw by remember { mutableFloatStateOf(-35f) }
     var pitch by remember { mutableFloatStateOf(26f) }
@@ -731,7 +912,7 @@ private fun Chart3D(plots: List<Plot>, mode: ChartMode, unitOverride: String?) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(260.dp)
+                .height(chartHeight)
                 .pointerInput(Unit) {
                     detectDragGestures { change, drag ->
                         change.consume()

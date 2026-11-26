@@ -1,0 +1,84 @@
+package com.example.diarytripeljump
+
+import com.example.diarytripeljump.data.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Аналитика подготовки к старту: период, начало и конец, нагрузка, сравнение двух подготовок. */
+class PreparationTest {
+    private val day = 86_400_000L
+    private val t0 = startOfDay(1_780_000_000_000L)
+
+    private fun comp(id: Long, daysFrom0: Int, attempts: String, name: String) =
+        Competition(id = id, name = name, date = t0 + daysFrom0 * day, attemptsJson = attempts, status = CompetitionStatus.COMPLETED)
+
+    private fun training(id: Long, daysFrom0: Int, reps: Int, minutes: Int = 90) = TrainingWithExercises(
+        TrainingSession(id = id, date = t0 + daysFrom0 * day, durationMinutes = minutes),
+        listOf(ExerciseResult(id = id, exerciseId = 1, exerciseName = "Присед", trainingSessionId = id, date = t0 + daysFrom0 * day,
+            result = 100.0, resultUnit = ResultUnit.KG, sets = 1, reps = reps))
+    )
+
+    private fun squat(vararg points: Pair<Int, Double>) = AnalyticsSeries(
+        "rec:squat", "Присед", "кг", SeriesGroup.EXERCISE, false,
+        points.map { (d, v) -> SeriesSample(t0 + d * day, listOf(v)) }
+    )
+
+    @Test
+    fun starts_withBestAttempt_newestFirst() {
+        val list = PrepAnalysis.starts(
+            listOf(comp(1, 0, "13,10; X; 13,42", "Весна"), comp(2, 30, "13,80", "Лето"), comp(3, 400, "14,0", "Будущее")),
+            now = t0 + 60 * day
+        )
+        assertEquals(listOf(2L, 1L), list.map { it.competition.id })   // будущий старт не входит
+        assertEquals(13.42, list[1].result, 1e-9)
+    }
+
+    @Test
+    fun preparation_startEndAndLoad() {
+        val start = StartWithResult(comp(1, 42, "13,5", "Старт"), 13.5)
+        // 6 недель до старта: дни 0–41; начало — первые 14 дней, конец — последние 14
+        val series = listOf(squat(2 to 100.0, 10 to 105.0, 30 to 110.0, 40 to 115.0, 50 to 999.0))
+        val trainings = listOf(training(1, 2, 10), training(2, 10, 10), training(3, 30, 20), training(4, 40, 20), training(5, 45, 99))
+        val p = PrepAnalysis.build(start, 6, trainings, emptyList(), series)
+        val m = p.metrics.single()
+        assertEquals(105.0, m.start, 1e-9)        // лучший в начале периода
+        assertEquals(115.0, m.end, 1e-9)          // лучший в конце, после старта не берётся
+        assertEquals(10.0, m.change, 1e-9)
+        assertEquals(true, m.improved)
+        assertEquals(4, p.trainings)              // тренировка после старта не входит
+        assertEquals(60, p.volume)
+        assertEquals(360, p.minutes)
+        assertNull(p.foulShare)
+    }
+
+    @Test
+    fun compare_showsWhatWasDifferentBeforeBetterStart() {
+        val good = StartWithResult(comp(1, 42, "14,0", "Лучший"), 14.0)
+        val bad = StartWithResult(comp(2, 142, "13,2", "Слабый"), 13.2)
+        val series = listOf(squat(2 to 100.0, 40 to 120.0, 102 to 100.0, 140 to 100.0))
+        val trainingsGood = (0 until 18).map { training(it.toLong(), 2 + it * 2, 20) }
+        val trainingsBad = (0 until 9).map { training(100L + it, 102 + it * 4, 20) }
+        val all = trainingsGood + trainingsBad
+        val a = PrepAnalysis.build(good, 6, all, emptyList(), series)
+        val b = PrepAnalysis.build(bad, 6, all, emptyList(), series)
+        val diff = PrepAnalysis.compare(a, b)
+        val squatDiff = diff.first { it.title == "Присед" }
+        assertEquals(20.0, squatDiff.percent, 1e-6)
+        assertTrue(squatDiff.favoursBetter)
+        assertTrue(squatDiff.text.contains("на 20 % выше"))
+        assertTrue(diff.any { it.title == "Тренировок в неделю" && it.favoursBetter })
+        // мелкие отличия не выводятся
+        val same = PrepAnalysis.compare(a, a)
+        assertTrue(same.isEmpty())
+    }
+
+    @Test
+    fun bestOther_excludesSelected() {
+        val s1 = StartWithResult(comp(1, 0, "13,0", "A"), 13.0)
+        val s2 = StartWithResult(comp(2, 10, "14,0", "B"), 14.0)
+        assertEquals(2L, PrepAnalysis.bestOther(listOf(s1, s2), s1)!!.competition.id)
+        assertNull(PrepAnalysis.bestOther(listOf(s1), s1))
+    }
+}

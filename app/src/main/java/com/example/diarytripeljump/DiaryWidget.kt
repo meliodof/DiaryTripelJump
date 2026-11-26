@@ -12,7 +12,7 @@ import com.example.diarytripeljump.data.WidgetSnapshot
 import com.example.diarytripeljump.ui.components.pluralRu
 
 /**
- * Виджет на рабочий стол: дни до ближайшего старта, прогноз и рекорд в тройном.
+ * Виджет на рабочий стол: дни до ближайшего старта, результат последнего старта и рекорд в тройном.
  * Виджет не читает базу: приложение сохраняет готовые данные ([DiaryWidget.save]) при каждом их изменении,
  * а дни до старта считаются заново при каждом обновлении (раз в час), поэтому отсчёт верен и без открытия приложения.
  */
@@ -26,7 +26,7 @@ object DiaryWidget {
     private const val PREFS = "widget_prefs"
     private const val KEY_NAME = "start_name"
     private const val KEY_DATE = "start_date"
-    private const val KEY_FORECAST = "forecast"
+    private const val KEY_LAST_START = "last_start"
     private const val KEY_RECORD = "record"
 
     /** Сохраняет данные своего дневника (не демо) и обновляет виджеты, если что-то изменилось. */
@@ -35,7 +35,7 @@ object DiaryWidget {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_NAME, snapshot.startName)
             .putLong(KEY_DATE, snapshot.startDate ?: -1L)
-            .putString(KEY_FORECAST, snapshot.forecast)
+            .putString(KEY_LAST_START, snapshot.lastStart)
             .putString(KEY_RECORD, snapshot.record)
             .apply()
         refresh(context)
@@ -46,7 +46,7 @@ object DiaryWidget {
         return WidgetSnapshot(
             startName = p.getString(KEY_NAME, null),
             startDate = p.getLong(KEY_DATE, -1L).takeIf { it >= 0 },
-            forecast = p.getString(KEY_FORECAST, null),
+            lastStart = p.getString(KEY_LAST_START, null),
             record = p.getString(KEY_RECORD, null)
         )
     }
@@ -73,11 +73,11 @@ object DiaryWidget {
             v.setViewVisibility(R.id.widget_days_row, View.GONE)
             v.setViewVisibility(R.id.widget_start, View.GONE)
         }
-        v.setTextViewText(R.id.widget_forecast, s.forecast?.let { "Прогноз ≈ $it" } ?: "Прогноза пока нет")
+        v.setTextViewText(R.id.widget_forecast, s.lastStart?.let { "Последний старт: $it" } ?: "Стартов с результатом пока нет")
         v.setTextViewText(R.id.widget_record, s.record?.let { "Рекорд в тройном: $it" } ?: "")
         val open = PendingIntent.getActivity(
             context, 0,
-            // виджет открывает сразу обзор аналитики: подводку, радар, карту сезона
+            // виджет открывает раздел аналитики
             Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 .putExtra(MainActivity.EXTRA_ROUTE, Routes.ANALYTICS),

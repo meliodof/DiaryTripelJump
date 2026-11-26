@@ -139,26 +139,26 @@ object RunUpTarget {
 
 // ======================================================================= виджет
 
-/** Что показывает виджет на рабочем столе: ближайший старт, прогноз и рекорд. Сохраняется приложением. */
+/** Что показывает виджет на рабочем столе: ближайший старт, результат последнего старта и рекорд. Сохраняется приложением. */
 data class WidgetSnapshot(
     val startName: String?,
     val startDate: Long?,
-    val forecast: String?,
+    val lastStart: String?,
     val record: String?
 ) {
     /** Дней до старта на дату [now]; null — старта нет или он прошёл. */
     fun daysLeft(now: Long): Int? = startDate?.let { Math.round((startOfDay(it) - startOfDay(now)) / DAY.toDouble()).toInt() }?.takeIf { it >= 0 }
 
     companion object {
-        fun of(records: List<RecordSummary>, competitions: List<Competition>, insights: InsightsResult, now: Long): WidgetSnapshot {
+        fun of(records: List<RecordSummary>, competitions: List<Competition>, now: Long): WidgetSnapshot {
             val today = startOfDay(now)
             val next = competitions
                 .filter { startOfDay(it.date) >= today && it.status != CompetitionStatus.SKIPPED && it.status != CompetitionStatus.CANCELLED && it.status != CompetitionStatus.COMPLETED }
                 .minByOrNull { it.date }
             val (comp, train) = RecordInsights.mainJumpSplit(records)
             val best = listOfNotNull(comp, train).maxByOrNull { it.best }
-            val f = insights.forecasts.firstOrNull { it.key == "main-jump" }
-            return WidgetSnapshot(next?.name, next?.date, f?.let { it.format(it.value) }, best?.let { formatRecordValue(it.best, it.unit) })
+            val last = PrepAnalysis.starts(competitions, now).firstOrNull()
+            return WidgetSnapshot(next?.name, next?.date, last?.let { formatRecordValue(it.result, ResultUnit.M) }, best?.let { formatRecordValue(it.best, it.unit) })
         }
     }
 }

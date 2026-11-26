@@ -62,14 +62,15 @@ object AttemptLines {
             part(c.attemptsJson, c.runUpJson, "Попытка", AttemptNotes::finalKey)
     }
 
-    /** Подходы (попытки) упражнения тренировки; без подходов — один итоговый результат. */
+    /** Подписи к спортивным попыткам, подходам и отдельным результатам упражнения. */
     fun exercise(r: ExerciseResult): List<AttemptLine> {
         val notes = AttemptNotes.decode(r.attemptNotesJson)
         val values = r.setResultsJson?.split(",")?.map { it.trim().toDoubleOrNull() }.orEmpty()
         val runUp = RunUp.decode(r.runUpJson)
         val count = maxOf(values.size, runUp.size, if (r.result > 0) 1 else 0)
-        val noun = if (runUp.isNotEmpty() || r.sets == null) "Попытка" else "Подход"
         val triple = TripleJump.isExercise(r.exerciseName)
+        val isAttemptExercise = triple || RunUp.isExercise(r.exerciseName) || runUp.isNotEmpty()
+        val plan = SetResults.repsBySet(r.sets, r.reps, r.repsPerSetJson)
         return (0 until count).map { i ->
             val raw = values.getOrNull(i) ?: if (values.isEmpty() && i == 0) r.result else null
             val value = raw?.takeIf { it > 0 }
@@ -78,7 +79,19 @@ object AttemptLines {
                 runUp.getOrNull(i)?.takeIf { !it.isEmpty }?.let { RunUp.describe(it) }
             )
             val key = AttemptNotes.exerciseKey(i)
-            AttemptLine(key, "$noun ${i + 1}" + parts.joinToString(", ").let { if (it.isEmpty()) "" else ": $it" }, notes[key])
+            val label = when {
+                isAttemptExercise -> "Попытка ${i + 1}"
+                plan.isNotEmpty() && values.size == plan.sum() -> {
+                    var remaining = i
+                    val setIndex = plan.indexOfFirst { reps ->
+                        if (remaining < reps) true else { remaining -= reps; false }
+                    }.coerceAtLeast(0)
+                    "Подход ${setIndex + 1}, повторение ${remaining + 1}"
+                }
+                plan.isNotEmpty() && values.size == plan.size -> "Подход ${i + 1}"
+                else -> "Результат ${i + 1}"
+            }
+            AttemptLine(key, label + parts.joinToString(", ").let { if (it.isEmpty()) "" else ": $it" }, notes[key])
         }
     }
 }

@@ -175,5 +175,8 @@ fun ExerciseResultInput.withConfig(cfg: ExerciseConfig, exerciseId: Long = this.
     inventoryValue = if (cfg.isLoadedImplement) null else cfg.inventoryValue,
     inSpikes = cfg.inSpikes,
     runUp = if (cfg.isRunUp) runUp ?: emptyList() else null,
-    titleLayout = cfg.titleLayout
+    titleLayout = cfg.titleLayout,
+    result = if (cfg.unit == ResultUnit.NONE) 0.0 else result,
+    setResults = if (cfg.unit == ResultUnit.NONE) emptyList() else setResults,
+    isTimed = if (cfg.unit == ResultUnit.NONE) false else isTimed
 )

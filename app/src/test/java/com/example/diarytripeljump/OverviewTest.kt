@@ -95,7 +95,7 @@ class OverviewTest {
 
     @Test
     fun widgetSnapshot_countsDays() {
-        val snap = WidgetSnapshot.of(emptyList(), listOf(Competition(id = 1, name = "Кубок", date = now + 3 * day)), InsightsResult(emptyList(), emptyList()), now)
+        val snap = WidgetSnapshot.of(emptyList(), listOf(Competition(id = 1, name = "Кубок", date = now + 3 * day)), now)
         assertEquals("Кубок", snap.startName)
         assertEquals(3, snap.daysLeft(now))
         assertNull(snap.daysLeft(now + 5 * day))

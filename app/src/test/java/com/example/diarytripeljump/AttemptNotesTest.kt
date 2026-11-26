@@ -43,7 +43,7 @@ class AttemptNotesTest {
         assertEquals("Подход 3: 120 кг", lines[2].label)
         assertEquals("тяжело", lines[2].note)
         val single = sets.copy(sets = null, setResultsJson = null, attemptNotesJson = null)
-        assertEquals(listOf("Попытка 1: 120 кг"), AttemptLines.exercise(single).map { it.label })
+        assertEquals(listOf("Результат 1: 120 кг"), AttemptLines.exercise(single).map { it.label })
     }
 
     @Test

@@ -17,6 +17,13 @@ object TripleJump {
     const val FULL = "Тройной с полного разбега"
     const val CATEGORY = "Тройной прыжок"
 
+    /** Имена, которые входят в основную карточку главного экрана; отдельные упражнения вроде двойного тройного исключены. */
+    fun isClassicCompetitionEvent(name: String): Boolean =
+        name.trim().equals(CATEGORY, ignoreCase = true)
+
+    fun isClassicTrainingExercise(name: String): Boolean =
+        name.trim().equals(FULL, ignoreCase = true) || name.trim().equals(CATEGORY, ignoreCase = true)
+
     /** С полного разбега прыгают в шиповках всегда, поэтому вариант один и в названии шиповки не пишутся. */
     val variants = listOf(TripleVariant(SHORT, false), TripleVariant(SHORT, true), TripleVariant(FULL, false))
 
@@ -34,9 +41,14 @@ object TripleJump {
      * другие упражнения и остаются как есть.
      */
     fun isLegacy(name: String, unit: String?, singleLeg: Boolean, inventory: String?): Boolean =
-        !isExercise(name) && "тройн" in name.lowercase() && unit == ResultUnit.M.name && !singleLeg && inventory.isNullOrBlank()
+        !isExercise(name) && !name.contains("двойн", ignoreCase = true) && "тройн" in name.lowercase() &&
+            unit == ResultUnit.M.name && !singleLeg && inventory.isNullOrBlank()
 
-    fun canonical(name: String): String = if (isShort(name)) SHORT else FULL
+    fun canonical(name: String): String = when {
+        name.contains("двойн", ignoreCase = true) -> name.trim()
+        isShort(name) -> SHORT
+        else -> FULL
+    }
 
     /** С полного разбега — всегда один вариант без отдельного признака шиповок. */
     fun spikesFor(canonical: String, inSpikes: Boolean): Boolean = canonical == SHORT && inSpikes

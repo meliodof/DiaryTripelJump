@@ -603,7 +603,8 @@ fun ExerciseEditorDialog(
                             ) {
                                 listOf(
                                     ResultUnit.KG to "кг", ResultUnit.M to "метрах", ResultUnit.CM to "см",
-                                    ResultUnit.SECONDS to "секундах", ResultUnit.REPS to "повторениях"
+                                    ResultUnit.SECONDS to "секундах", ResultUnit.REPS to "повторениях",
+                                    ResultUnit.NONE to "не измерять"
                                 ).forEach { (u, label) ->
                                     FilterChip(
                                         selected = unit == u,

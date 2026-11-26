@@ -499,6 +499,7 @@ private fun ExerciseCatalogRow(
                             com.example.diarytripeljump.data.ResultUnit.CM -> "результат в см"
                             com.example.diarytripeljump.data.ResultUnit.SECONDS -> "результат в секундах"
                             com.example.diarytripeljump.data.ResultUnit.REPS -> "результат в повторениях"
+                            com.example.diarytripeljump.data.ResultUnit.NONE -> "без числового результата"
                         }
                     )
                 }

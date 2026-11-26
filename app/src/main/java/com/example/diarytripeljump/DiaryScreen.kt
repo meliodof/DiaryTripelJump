@@ -1,6 +1,7 @@
 package com.example.diarytripeljump
 
 import com.example.diarytripeljump.ui.components.LocalOpenSettings
+import com.example.diarytripeljump.ui.components.LocalConfirm
 import com.example.diarytripeljump.ui.components.coachTarget
 import com.example.diarytripeljump.data.HelpTopic
 import androidx.compose.foundation.BorderStroke
@@ -113,6 +114,7 @@ fun DiaryScreen(
     onNewTraining: () -> Unit = {},
     onOpenAnalytics: () -> Unit = {}
 ) {
+    val confirm = LocalConfirm.current
     val uiState by viewModel.uiState.collectAsState()
     val athleteProfile by viewModel.athleteProfile.collectAsState()
     val trainings by viewModel.allTrainingsWithExercises.collectAsState()
@@ -122,9 +124,10 @@ fun DiaryScreen(
     val allExercises by viewModel.allExercises.collectAsState()
     val records by viewModel.records.collectAsState()
     val goals by viewModel.goals.collectAsState()
-    val advice by viewModel.advice.collectAsState()
+    val inventoryItems by viewModel.inventoryItems.collectAsState()
     var showFavoritesPicker by remember { mutableStateOf(false) }
     var detailKey by remember { mutableStateOf<String?>(null) }
+    var editingRecord by remember { mutableStateOf<RecordSummary?>(null) }
     // тройной отдельно на соревнованиях (рекорды стартов и попытки) и на тренировках
     val jumpSplit = remember(records) { RecordInsights.mainJumpSplit(records) }
     val competitionPoints = remember(jumpSplit, startResults) {
@@ -217,20 +220,6 @@ fun DiaryScreen(
                 }
             }
 
-            if (advice.isNotEmpty()) {
-                item {
-                    AdviceSection(
-                        advice = advice,
-                        onOpen = { a ->
-                            val key = a.recordKey
-                            if (key != null && records.any { it.key == key }) detailKey = key
-                            else a.route?.let(onNavigate)
-                        },
-                        onDismiss = { viewModel.dismissAdvice(it) },
-                        modifier = Modifier.coachTarget("home.advice")
-                    )
-                }
-            }
 
             item {
                 val next = competitions
@@ -351,9 +340,44 @@ fun DiaryScreen(
             RecordDetailScreen(
                 record = record,
                 goal = goals.firstOrNull { it.recordKey == key },
-                onDismiss = { detailKey = null }
+                onDismiss = { detailKey = null },
+                onEdit = { editingRecord = record; detailKey = null }
             )
         }
+    }
+
+    editingRecord?.let { record ->
+        AddRecordDialog(
+            isAntiRecord = record.isAnti,
+            exercises = allExercises,
+            inventoryItems = inventoryItems,
+            inventoryActions = viewModel.inventoryActions,
+            onSaveExercise = viewModel::saveExerciseToDatabase,
+            onUpdateExercise = viewModel::updateExercise,
+            onDeleteExercise = viewModel::deleteExerciseFromCatalog,
+            onDismiss = { editingRecord = null },
+            onConfirm = { input ->
+                confirm.save("Рекорд «${record.displayName}»") {
+                    viewModel.updateRecord(record, input)
+                    editingRecord = null
+                }
+            },
+            initial = record.toRecordInput(),
+            onResetManual = if (record.isManuallyEdited) ({
+                confirm.ask(
+                    "Вернуть автоматическое значение?",
+                    "Ручная правка рекорда будет отменена, значение снова посчитается по тренировкам.",
+                    "Вернуть",
+                    false
+                ) {
+                    viewModel.clearRecordOverride(record.key)
+                    editingRecord = null
+                }
+            }) else null,
+            manualHint = if (!record.isManuallyEdited && record.deletableResultId == null) {
+                "Запись создана из тренировки. Ручная правка действует, пока рекорд не будет улучшен новым результатом."
+            } else null
+        )
     }
 
     if (showFavoritesPicker) {

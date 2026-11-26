@@ -41,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.diarytripeljump.data.HelpTopic
@@ -50,7 +49,6 @@ import com.example.diarytripeljump.data.RunUpAttempt
 import com.example.diarytripeljump.data.RunUpScope
 import com.example.diarytripeljump.data.RunUpShot
 import com.example.diarytripeljump.data.RunUpTarget
-import com.example.diarytripeljump.data.formatNumber
 import com.example.diarytripeljump.data.runUpShots
 import com.example.diarytripeljump.ui.components.AppCard
 import com.example.diarytripeljump.ui.components.AppDatePickerDialog
@@ -67,9 +65,9 @@ import kotlin.math.max
 private fun dayLabel(millis: Long) = SimpleDateFormat("d MMMM", Locale("ru")).format(Date(millis))
 
 /**
- * Раздел «Попадания на разбеге»: кусок дорожки с бруском в 3D, каждая попытка — чёрный след шиповки ровно там,
- * сколько стоп введено в попытке (0 — брусок, плюс — заступ, минус — недоступ). Нажатие на след показывает,
- * что это за попытка, и позволяет оставить к ней комментарий.
+ * Раздел «Попадания на разбеге»: прозрачный, но объёмный кусок дорожки с бруском в 3D и тепловые отпечатки стопы —
+ * носок там, сколько стоп введено в попытке (0 — брусок, плюс — заступ, минус — недоступ), чем чаще, тем теплее.
+ * Нажатие на отпечаток показывает последнюю попытку в этом месте и позволяет оставить к ней комментарий.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -87,8 +85,6 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
     var periodFrom by remember { mutableStateOf<Long?>(null) }
     var picked by remember(scope) { mutableStateOf<RunUpShot?>(null) }
     var editingNote by remember { mutableStateOf<RunUpShot?>(null) }
-    var heatMode by remember { mutableStateOf(false) }
-    val profile by viewModel.athleteProfile.collectAsState()
     val view = remember(shots, scope) { RunUpTarget.build(shots, scope, now) }
 
     val scopeLabel = when (val s = scope) {
@@ -134,31 +130,32 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                             )
                             return@Column
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ToggleChip("Следы", !heatMode, { heatMode = false })
-                            ToggleChip("Тепловая карта", heatMode, { heatMode = true; picked = null })
-                        }
                         val placed = remember(view) { RunUpTarget.stacks(view.shots) }
                         // кусок дорожки: от −span до +span стоп, не меньше ±2 стоп, кратно половине стопы
                         val span = remember(view) { max(2.0, ceil((view.shots.maxOf { abs(it.feet) } + 0.5) * 2) / 2) }
                         RunUpBoard3D(
                             placed = placed, median = view.median, span = span, picked = picked, onPick = { picked = it },
                             start = gold,
-                            modifier = Modifier.fillMaxWidth().height(380.dp).clip(MaterialTheme.shapes.medium),
-                            heat = heatMode,
-                            takeOffLeg = profile?.leadingLeg
+                            modifier = Modifier.fillMaxWidth().height(380.dp).clip(MaterialTheme.shapes.medium)
                         )
-                        if (heatMode) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("реже", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                                Box(
-                                    modifier = Modifier.width(140.dp).height(10.dp).clip(CircleShape)
-                                        .background(Brush.horizontalGradient((0..10).map { heatColor(it / 10f) }))
-                                )
-                                Text("чаще", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        // шкала в попаданиях: какой цвет сколько раз; ступени зависят от самого частого места в охвате
+                        val bins = remember(view) { heatBins(placeCounts(view.shots.map { it.feet }).values.maxOrNull() ?: 0) }
+                        Text("Попаданий в одно место", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            bins.forEach { bin ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(modifier = Modifier.size(width = 22.dp, height = 12.dp).clip(CircleShape).background(bin.color))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(bin.label, style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
+                                }
                             }
                         }
                         picked?.let { s ->
+                            val hitsHere = view.shots.count { it.feet == s.feet }
+                            Text(
+                                "В это место — $hitsHere ${pluralRu(hitsHere, "попадание", "попадания", "попаданий")}. Последнее:",
+                                style = MaterialTheme.typography.titleSmall, color = cs.onSurface
+                            )
                             Text(
                                 "${dayLabel(s.date)} · ${s.sourceLabel.substringBefore(',').removePrefix("Тренировка ").let { if (s.competition) it else "тренировка" }} · " +
                                     RunUp.describe(RunUpAttempt(boardFeet = s.feet)),
@@ -178,15 +175,6 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                         Text(
                             "Попал ${view.hits} · заступ ${view.fouls} · недоступ ${view.shorts}",
                             style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant
-                        )
-                        Text(
-                            when {
-                                view.move > 0 -> "Обычно заступ на ${formatNumber(abs(view.median))} ст. Отнесите отметку примерно на ${formatNumber(view.move)} ст."
-                                view.move < 0 -> "Обычно недоступ ${formatNumber(abs(view.median))} ст. Поднесите отметку примерно на ${formatNumber(-view.move)} ст."
-                                view.shots.size < RunUpTarget.MIN_FOR_ADVICE -> "Попыток мало для совета по отметке."
-                                else -> "Попытки вокруг бруска — отметку можно не трогать."
-                            },
-                            style = MaterialTheme.typography.bodyMedium, color = cs.onSurface
                         )
                     }
                 }

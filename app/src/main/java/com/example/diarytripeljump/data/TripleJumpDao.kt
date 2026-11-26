@@ -172,7 +172,7 @@ interface ExerciseResultDao {
     @Query("SELECT * FROM exercise_results WHERE exerciseId = :exerciseId ORDER BY date DESC")
     fun getResultsForExercise(exerciseId: Long): Flow<List<ExerciseResult>>
 
-    @Query("SELECT * FROM exercise_results WHERE trainingSessionId = :sessionId")
+    @Query("SELECT * FROM exercise_results WHERE trainingSessionId = :sessionId ORDER BY id ASC")
     fun getResultsForTraining(sessionId: Long): Flow<List<ExerciseResult>>
 
     @Query("""

@@ -124,7 +124,7 @@ fun SettingsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionHeader(
                     title = "Демо-дневник",
-                    subtitle = "Пример за год: прогноз, связи упражнений с прыжком и советы. Ваши данные хранятся отдельно"
+                    subtitle = "Пример за год: тренировки, старты, подготовка к ним и разбег. Ваши данные хранятся отдельно"
                 )
                 if (isDemo) {
                     Surface(shape = MaterialTheme.shapes.large, color = cs.tertiaryContainer) {

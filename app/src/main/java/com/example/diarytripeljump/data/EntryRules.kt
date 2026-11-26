@@ -22,6 +22,7 @@ object EntryRules {
         ResultUnit.SECONDS -> 36_000.0
         ResultUnit.KG -> 1_000.0
         ResultUnit.REPS -> 10_000.0
+        ResultUnit.NONE -> 0.0
     }
 
     private fun unitText(unit: ResultUnit): String = when (unit) {
@@ -30,9 +31,11 @@ object EntryRules {
         ResultUnit.SECONDS -> "сек"
         ResultUnit.KG -> "кг"
         ResultUnit.REPS -> "раз"
+        ResultUnit.NONE -> ""
     }
 
     fun resultError(value: Double?, unit: ResultUnit): String? = when {
+        unit == ResultUnit.NONE -> if (value == null || value == 0.0) null else "Для этого упражнения результат не измеряется"
         value == null || value <= 0.0 -> "Введите число больше нуля"
         value > maxValue(unit) -> "Значение не может быть больше ${formatNumber(maxValue(unit))} ${unitText(unit)}"
         else -> null

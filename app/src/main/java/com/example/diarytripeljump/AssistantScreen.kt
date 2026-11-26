@@ -104,7 +104,7 @@ fun AssistantScreen(viewModel: DiaryViewModel, onBack: () -> Unit, onNavigate: (
                             Text("Спросите своими словами", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 "Своя модель дневника понимает, о чём вопрос, а ответ собирается только из ваших данных: " +
-                                    "прогноза, советов, рекордов, тренировок и заметок. Всё считается на телефоне, переписка не сохраняется.",
+                                    "тренировок, стартов, рекордов, подготовки к стартам и заметок. Всё считается на телефоне, переписка не сохраняется.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant
                             )

@@ -64,12 +64,15 @@ object RecordInsights {
         ResultUnit.SECONDS -> String.format(Locale.getDefault(), "%.2f сек", pace.coerceAtLeast(0.01))
         ResultUnit.KG -> String.format(Locale.getDefault(), "%.1f кг", pace.coerceAtLeast(0.1))
         ResultUnit.REPS -> "${ceil(pace).toInt().coerceAtLeast(1)} раз"
+        ResultUnit.NONE -> "без измерения"
     }
 
     /** Рекорд в самом тройном прыжке: без снаряда, на двух ногах, с полного разбега (короткий разбег — подводящее). */
-    fun isMainJump(r: RecordSummary): Boolean =
-        !r.isAnti && r.unit == ResultUnit.M && !r.isSingleLeg && r.inventoryName.isNullOrBlank() &&
-            r.name.contains("тройной", ignoreCase = true) && !TripleJump.isShort(r.name)
+    fun isMainJump(r: RecordSummary): Boolean {
+        val classicName = if (r.isCompetition) TripleJump.isClassicCompetitionEvent(r.name)
+        else TripleJump.isClassicTrainingExercise(r.name)
+        return !r.isAnti && r.unit == ResultUnit.M && !r.isSingleLeg && r.inventoryName.isNullOrBlank() && classicName
+    }
 
     /** Лучшие рекорды в тройном отдельно на соревнованиях и на тренировках. */
     fun mainJumpSplit(records: List<RecordSummary>): Pair<RecordSummary?, RecordSummary?> {

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Виджет «ДневникТройного»: дни до старта, название старта, прогноз и рекорд в тройном -->
+<!-- Виджет «ДневникТройного»: дни до старта, название старта, последний старт и рекорд в тройном -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"

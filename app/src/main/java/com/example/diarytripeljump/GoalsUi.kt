@@ -58,8 +58,8 @@ fun goalCandidateFor(record: RecordSummary) = GoalCandidate(
 /** Все упражнения каталога и все существующие рекорды (кроме антирекордов), включая тройной прыжок. */
 fun buildGoalCandidates(exercises: List<Exercise>, records: List<RecordSummary>): List<GoalCandidate> {
     val map = LinkedHashMap<String, GoalCandidate>()
-    exercises.forEach { goalCandidateFor(it).let { c -> map.putIfAbsent(c.key, c) } }
-    records.filter { !it.isAnti }.forEach { goalCandidateFor(it).let { c -> map.putIfAbsent(c.key, c) } }
+    exercises.filter { it.defaultUnit != ResultUnit.NONE }.forEach { goalCandidateFor(it).let { c -> map.putIfAbsent(c.key, c) } }
+    records.filter { !it.isAnti && it.unit != ResultUnit.NONE }.forEach { goalCandidateFor(it).let { c -> map.putIfAbsent(c.key, c) } }
     val tripleKey = RecordsEngine.manualRecordKey("Тройной прыжок", false, true, ResultUnit.M, false, null, null)
     map.putIfAbsent(
         tripleKey,
@@ -74,6 +74,7 @@ private fun unitLabel(unit: ResultUnit) = when (unit) {
     ResultUnit.KG -> "кг"
     ResultUnit.SECONDS -> "сек"
     ResultUnit.REPS -> "раз"
+    ResultUnit.NONE -> "без измерения"
 }
 
 private fun formatDeadline(millis: Long) = SimpleDateFormat("d MMM yyyy", Locale("ru")).format(Date(millis))

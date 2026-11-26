@@ -66,8 +66,13 @@ object SetResults {
                 "Подход ${i + 1}: $seconds сек" + results[i].takeIf { it > 0 }?.let { ", ${format(it)}" }.orEmpty()
             }
         }
+        if (results.size == plan.size && plan.isNotEmpty()) {
+            return results.mapIndexed { i, value ->
+                "Подход ${i + 1}: " + if (value > 0) format(value) else "не заполнен"
+            }
+        }
         val groups = split(results, plan)
-            ?: return results.filter { it > 0 }.mapIndexed { i, value -> "Попытка ${i + 1}: ${format(value)}" }
+            ?: return results.filter { it > 0 }.mapIndexed { i, value -> "Результат ${i + 1}: ${format(value)}" }
         return groups.mapIndexed { i, group ->
             val filled = group.filter { it > 0 }
             val text = when {
@@ -79,7 +84,7 @@ object SetResults {
         }
     }
 
-    /** Коротко для карточки: «3 × 5 по 100», «5 + 3: 100, 110», «3 × 100, 105 · 110»; иначе все попытки. */
+    /** Коротко для карточки: «3 × 5 по 100», «5 + 3: 100, 110», «3 × 100, 105 · 110». */
     fun summary(results: List<Double>, plan: List<Int>, format: (Double) -> String, timed: Boolean = false): String {
         if (timed) {
             return when {

@@ -73,6 +73,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Rect as GeoRect
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -482,7 +484,7 @@ fun TrainingsScreen(
     if (editingTrainingItem != null) {
         val session = editingTrainingItem!!.training
         val existingInputs = remember(editingTrainingItem) {
-            editingTrainingItem!!.exerciseResults.map { exRes ->
+            editingTrainingItem!!.exerciseResults.sortedBy { it.id }.map { exRes ->
                 val exName = if (exRes.exerciseName.isNotBlank()) exRes.exerciseName
                              else exercisesList.find { it.id == exRes.exerciseId }?.name ?: "Упражнение"
                 val (pVal, sVal) = extractPrimarySecondaryValues(exRes)
@@ -524,6 +526,7 @@ fun TrainingsScreen(
             initialNotes = session.notes.orEmpty(),
             initialDurationMinutes = session.durationMinutes?.takeIf { it > 0 },
             dialogTitle = "Тренировка",
+            allowExerciseReorder = false,
             onDismiss = { editingTrainingItem = null },
             onConfirm = { date, exerciseInputs, notes, durationMinutes ->
                 viewModel.updateTrainingSessionWithExercises(
@@ -1277,7 +1280,7 @@ private class ExerciseRowUi(
     val name: String,
     val title: String,
     val best: Double?,
-    val detail: String?,
+    val detailLines: List<String>?,
     val runUpLines: List<String>?
 )
 
@@ -1301,10 +1304,10 @@ private fun exerciseRowUi(exRes: ExerciseResult, exercisesList: List<Exercise>):
             exRes.inventoryName, exRes.inventoryUnit, exRes.inventoryValue, exRes.resultUnit, exRes.titleLayout
         ),
         best = if (lowerBetter) candidates.minOrNull() else candidates.maxOrNull(),
-        detail = when {
-            runUpLines != null -> runUpLines.mapIndexed { i, line -> "${i + 1}. $line" }.joinToString("\n").ifBlank { "Попытки не заполнены" }
-            attempts.size > 1 -> SetResults.summary(attempts, repsPlan, { plainAttempt(it) }, exRes.isTimed)
-            repsPlan.isNotEmpty() -> SetResults.label(repsPlan, exRes.isTimed)
+        detailLines = when {
+            runUpLines != null -> runUpLines.mapIndexed { i, line -> "Попытка ${i + 1}: $line" }.ifEmpty { listOf("Попытки не заполнены") }
+            attempts.isNotEmpty() -> SetResults.setLines(attempts, repsPlan, { formatRecordValue(it, exRes.resultUnit) }, exRes.isTimed)
+            repsPlan.isNotEmpty() -> listOf("Подходы: ${SetResults.label(repsPlan, exRes.isTimed)}")
             else -> null
         },
         runUpLines = runUpLines
@@ -1340,6 +1343,13 @@ private fun ExerciseResultDetailsDialog(
     val plan = SetResults.repsBySet(result.sets, result.reps, result.repsPerSetJson)
     val lines = SetResults.setLines(attempts, plan, { formatRecordValue(it, result.resultUnit) }, result.isTimed)
     val runUp = result.runUpJson?.let { RunUp.decode(it) }.orEmpty()
+    val isAttemptExercise = com.example.diarytripeljump.data.TripleJump.isExercise(result.exerciseName) ||
+        RunUp.isExercise(result.exerciseName) || runUp.isNotEmpty()
+    val noteTarget = when {
+        isAttemptExercise -> "попыткам"
+        plan.isNotEmpty() -> "подходам"
+        else -> "повторениям"
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1391,7 +1401,7 @@ private fun ExerciseResultDetailsDialog(
                     TextButton(onClick = { editingNotes = true }, contentPadding = PaddingValues(0.dp)) {
                         Icon(Icons.Default.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Комментарии к попыткам")
+                        Text("Комментарии к $noteTarget")
                     }
                 }
             }
@@ -1403,7 +1413,7 @@ private fun ExerciseResultDetailsDialog(
     )
     if (editingNotes) {
         AttemptNotesDialog(
-            title = "Комментарии к попыткам",
+            title = "Комментарии к $noteTarget",
             lines = attemptLines,
             onDismiss = { editingNotes = false },
             onSave = { notes -> editingNotes = false; onSaveNotes(notes) }
@@ -1431,7 +1441,7 @@ fun TrainingSessionCard(
     var isExpanded by remember { mutableStateOf(false) }
     // названия, лучшие результаты и подписи считаются один раз, а не при каждом появлении карточки на экране
     val rowsUi = remember(trainingItem.exerciseResults, exercisesList) {
-        trainingItem.exerciseResults.map { exerciseRowUi(it, exercisesList) }
+        trainingItem.exerciseResults.sortedBy { it.id }.map { exerciseRowUi(it, exercisesList) }
     }
     val exercisesToRender = if (isExpanded) rowsUi else rowsUi.take(1)
     // «10:00–11:30 (1 ч 30 мин)» или только начало, если окончание не указано
@@ -1503,7 +1513,7 @@ fun TrainingSessionCard(
                         val exName = row.name
                         val best = row.best
                         val runUpLines = row.runUpLines
-                        val detail = row.detail
+                        val detailLines = row.detailLines
                         val fullTitle = row.title
 
                         Row(
@@ -1520,14 +1530,22 @@ fun TrainingSessionCard(
                                     fontWeight = FontWeight.Medium,
                                     color = cs.onSurface
                                 )
-                                if (detail != null) {
-                                    Text(
-                                        text = detail,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = if (runUpLines != null) Int.MAX_VALUE else 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                if (!detailLines.isNullOrEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        detailLines.forEach { line ->
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = cs.surfaceContainerHigh
+                                            ) {
+                                                Text(
+                                                    text = line,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = cs.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                                 if (!exRes.notes.isNullOrBlank()) {
                                     NoteLine(text = exRes.notes, maxLines = 2)
@@ -1622,6 +1640,7 @@ fun AddTrainingDialog(
     /** Длительность сохранённой тренировки; null — окончание не указано. */
     initialDurationMinutes: Int? = null,
     dialogTitle: String = "Новая тренировка",
+    allowExerciseReorder: Boolean = true,
     onDismiss: () -> Unit,
     onConfirm: (
         date: Long,
@@ -1668,6 +1687,10 @@ fun AddTrainingDialog(
 
     var addedExerciseInputs by remember { mutableStateOf(existingInputs) }
     var trainingNotes by remember { mutableStateOf(initialNotes) }
+    var draggingExerciseIndex by remember { mutableIntStateOf(-1) }
+    var draggingExerciseCenterY by remember { mutableFloatStateOf(0f) }
+    val exerciseCardBounds = remember { mutableStateMapOf<Int, GeoRect>() }
+    val exerciseDragHaptics = LocalHapticFeedback.current
 
     // Deletion & Save Confirmation States
     var itemToDeleteIndex by remember { mutableStateOf<Int?>(null) }
@@ -1768,10 +1791,57 @@ fun AddTrainingDialog(
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (allowExerciseReorder && addedExerciseInputs.size > 1) {
+                        Text(
+                            text = "Удерживайте точечную ручку слева и перетаскивайте упражнение, чтобы изменить порядок.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
                     addedExerciseInputs.forEachIndexed { index, input ->
+                        key(input.variantKey()) {
+                        val currentIndex by rememberUpdatedState(index)
+                        val reorderLatest by rememberUpdatedState<(Int, Int) -> Unit> { from, to ->
+                            val reordered = addedExerciseInputs.toMutableList()
+                            if (from in reordered.indices && to in reordered.indices && from != to) {
+                                val moved = reordered.removeAt(from)
+                                reordered.add(to, moved)
+                                addedExerciseInputs = reordered
+                            }
+                        }
+                        val dragHandle = Modifier.pointerInput(Unit) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    val indexNow = currentIndex
+                                    draggingExerciseIndex = indexNow
+                                    draggingExerciseCenterY = exerciseCardBounds[indexNow]?.center?.y ?: 0f
+                                    exerciseDragHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                },
+                                onDrag = { change, delta ->
+                                    change.consume()
+                                    draggingExerciseCenterY += delta.y
+                                    val from = draggingExerciseIndex
+                                    val to = exerciseCardBounds.entries.firstOrNull { (candidate, bounds) ->
+                                        candidate != from && draggingExerciseCenterY in bounds.top..bounds.bottom
+                                    }?.key
+                                    if (from >= 0 && to != null) {
+                                        reorderLatest(from, to)
+                                        draggingExerciseIndex = to
+                                    }
+                                },
+                                onDragEnd = { draggingExerciseIndex = -1 },
+                                onDragCancel = { draggingExerciseIndex = -1 }
+                            )
+                        }
                         ExerciseResultEditorCard(
                             input = input,
+                            showDragHandle = allowExerciseReorder && addedExerciseInputs.size > 1,
+                            startCollapsed = !allowExerciseReorder,
+                            dragHandleModifier = dragHandle,
+                            modifier = Modifier
+                                .onGloballyPositioned { exerciseCardBounds[index] = it.boundsInRoot() }
+                                .alpha(if (draggingExerciseIndex == index) 0.55f else 1f),
                             onUpdate = { updatedInput ->
                                 addedExerciseInputs = addedExerciseInputs.mapIndexed { i, item ->
                                     if (i == index) updatedInput else item
@@ -1782,6 +1852,7 @@ fun AddTrainingDialog(
                             },
                             onEditExercise = { variantEditIndex = index }
                         )
+                        }
                     }
                 }
             }
@@ -2162,11 +2233,16 @@ fun ExerciseResultEditorCard(
     input: ExerciseResultInput,
     onUpdate: (ExerciseResultInput) -> Unit,
     onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+    showDragHandle: Boolean = false,
+    dragHandleModifier: Modifier = Modifier,
+    startCollapsed: Boolean = false,
     /** Открыть конструктор: поменять снаряд, шиповки, ногу или название этого упражнения. */
     onEditExercise: () -> Unit = {}
 ) {
     var showPerSetDialog by remember { mutableStateOf(false) }
     var showRunUpDialog by remember { mutableStateOf(false) }
+    var expanded by remember(input.exerciseId, input.exerciseName) { mutableStateOf(!startCollapsed) }
     val isTriple = com.example.diarytripeljump.data.TripleJump.isExercise(input.exerciseName)
 
     var setsStr by remember(input.exerciseName) { mutableStateOf(input.sets?.toString() ?: "") }
@@ -2225,7 +2301,7 @@ fun ExerciseResultEditorCard(
         )
     }
 
-    AppCard(containerColor = cs.surfaceContainerLow) {
+    AppCard(modifier = modifier, containerColor = cs.surfaceContainerLow) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -2249,6 +2325,31 @@ fun ExerciseResultEditorCard(
                         color = cs.onSurface
                     )
                 }
+                if (showDragHandle) {
+                    Box(
+                        modifier = Modifier.size(48.dp).then(dragHandleModifier).semantics {
+                            contentDescription = "Удерживайте и перетащите упражнение"
+                        },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            repeat(3) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    repeat(2) {
+                                        Box(Modifier.size(3.dp).background(cs.onSurfaceVariant, CircleShape))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (expanded) "Свернуть параметры упражнения" else "Показать параметры упражнения",
+                        tint = cs.onSurfaceVariant
+                    )
+                }
                 IconButton(onClick = onEditExercise) {
                     Icon(
                         imageVector = Icons.Default.Edit,
@@ -2265,6 +2366,15 @@ fun ExerciseResultEditorCard(
                 }
             }
 
+            if (!expanded) {
+                val plan = SetResults.repsBySet(input.sets, input.reps, input.repsPerSet?.joinToString(","))
+                val summary = when {
+                    plan.isNotEmpty() -> "Подходы и повторения: ${SetResults.label(plan, input.isTimed)}"
+                    input.runUp != null -> "Разбег: ${input.runUp.size} ${pluralRu(input.runUp.size, "попытка", "попытки", "попыток")}"
+                    else -> "Подходы и повторения не указаны"
+                }
+                Text(summary, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            } else {
             if (isTriple) {
                 val count = maxOf(input.runUp.orEmpty().size, input.setResults.size)
                 (0 until count).forEach { i ->
@@ -2327,6 +2437,13 @@ fun ExerciseResultEditorCard(
                 }
             }
 
+            if (input.unit == ResultUnit.NONE) {
+                Text(
+                    text = "Без числового результата. При необходимости укажите подходы и повторения.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant
+                )
+            } else {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -2372,8 +2489,9 @@ fun ExerciseResultEditorCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = if (input.setResults.any { it > 0 }) "Результаты: заполнено ${input.setResults.count { it > 0 }} из ${resultPlan().sum()}"
-                    else "Ввести результаты попыток"
+                    else "Ввести результаты подходов"
                 )
+            }
             }
             }
 
@@ -2405,6 +2523,7 @@ fun ExerciseResultEditorCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Добавить заметку")
                 }
+            }
             }
         }
     }
@@ -2447,6 +2566,7 @@ fun ExerciseResultEditorCard(
             repsBySet = resultPlan(),
             planLabel = SetResults.label(repsPlan(), input.isTimed),
             unit = input.unit,
+            isTimed = input.isTimed,
             initialResults = input.setResults,
             onDismiss = { showPerSetDialog = false },
             onConfirm = { newResults ->
@@ -2539,6 +2659,10 @@ fun RunUpResultsDialog(
             }
         }
     }
+    val attemptBounds = remember { mutableStateMapOf<Int, GeoRect>() }
+    var draggingAttemptIndex by remember { mutableIntStateOf(-1) }
+    var draggingAttemptCenterY by remember { mutableFloatStateOf(0f) }
+    val attemptDragHaptics = LocalHapticFeedback.current
     fun numeric(v: String) = v.replace(',', '.').filter { it.isDigit() || it == '.' }
 
     AlertDialog(
@@ -2555,7 +2679,39 @@ fun RunUpResultsDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 rows.forEachIndexed { i, row ->
-                    AppCard(containerColor = cs.surfaceContainerLow) {
+                    val currentIndex by rememberUpdatedState(i)
+                    val attemptDragHandle = Modifier.pointerInput(rows.size, fixedCount) {
+                        if (fixedCount == null) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    draggingAttemptIndex = currentIndex
+                                    draggingAttemptCenterY = attemptBounds[currentIndex]?.center?.y ?: 0f
+                                    attemptDragHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                },
+                                onDrag = { change, delta ->
+                                    change.consume()
+                                    draggingAttemptCenterY += delta.y
+                                    val from = draggingAttemptIndex
+                                    val to = attemptBounds.entries.firstOrNull { (index, bounds) ->
+                                        index != from && draggingAttemptCenterY in bounds.top..bounds.bottom
+                                    }?.key
+                                    if (from in rows.indices && to != null && to in rows.indices) {
+                                        val moved = rows.removeAt(from)
+                                        rows.add(to, moved)
+                                        draggingAttemptIndex = to
+                                    }
+                                },
+                                onDragEnd = { draggingAttemptIndex = -1 },
+                                onDragCancel = { draggingAttemptIndex = -1 }
+                            )
+                        }
+                    }
+                    AppCard(
+                        modifier = Modifier
+                            .onGloballyPositioned { attemptBounds[i] = it.boundsInRoot() }
+                            .alpha(if (draggingAttemptIndex == i) 0.55f else 1f),
+                        containerColor = cs.surfaceContainerLow
+                    ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
@@ -2564,6 +2720,14 @@ fun RunUpResultsDialog(
                                     color = cs.onSurface,
                                     modifier = Modifier.weight(1f)
                                 )
+                                if (rows.size > 1 && fixedCount == null) {
+                                    Icon(
+                                        imageVector = Icons.Default.DragHandle,
+                                        contentDescription = "Удерживайте, чтобы перетащить попытку",
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(32.dp).then(attemptDragHandle)
+                                    )
+                                }
                                 if (rows.size > 1 && fixedCount == null) {
                                     IconButton(onClick = { rows.removeAt(i) }, modifier = Modifier.size(28.dp)) {
                                         Icon(Icons.Default.Close, contentDescription = "Убрать попытку", modifier = Modifier.size(18.dp))
@@ -2883,6 +3047,7 @@ fun PerSetResultsModalDialog(
     /** Сколько повторений в каждом подходе. */
     repsBySet: List<Int>,
     unit: ResultUnit,
+    isTimed: Boolean = false,
     initialResults: List<Double>,
     onDismiss: () -> Unit,
     onConfirm: (List<Double>) -> Unit,
@@ -2938,6 +3103,7 @@ fun PerSetResultsModalDialog(
         ResultUnit.CM -> "см"
         ResultUnit.KG -> "кг"
         ResultUnit.REPS -> "раз"
+        ResultUnit.NONE -> ""
     }
     val word = if (unit == ResultUnit.KG) "вес" else "результат"
     val wordWith = if (unit == ResultUnit.KG) "весом" else "результатом"
@@ -2954,7 +3120,7 @@ fun PerSetResultsModalDialog(
         onDismissRequest = onDismiss,
         title = { FormHelpRow(HelpTopic.F_RESULTS) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(text = "Результаты попыток", style = MaterialTheme.typography.titleLarge)
+                Text(text = "Результаты по подходам", style = MaterialTheme.typography.titleLarge)
                 Text(text = exerciseName, style = MaterialTheme.typography.bodyMedium, color = cs.primary)
             }
         } },
@@ -2979,7 +3145,7 @@ fun PerSetResultsModalDialog(
                         )
                         Text(
                             text = if (best != null) "Лучшая: ${formatRecordValue(best, unit)}, заполнено ${filled.size} из ${values.size}"
-                            else "$planLabel: всего ${pluralRu(total, "попытка", "попытки", "попыток").let { "$total $it" }}. Пустые не учитываются",
+                            else "$planLabel: всего ${pluralRu(total, if (isTimed) "подход" else "повторение", if (isTimed) "подхода" else "повторения", if (isTimed) "подходов" else "повторений").let { "$total $it" }}. Пустые значения не учитываются",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (best != null) cs.onPrimaryContainer else cs.onSurfaceVariant
                         )
@@ -3028,7 +3194,7 @@ fun PerSetResultsModalDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
-                    // всё, что сверх плана подходов, добавлено кнопкой «Ещё попытка»
+                    // дополнительные значения не привязаны к плану подходов
                     val groups = (0 until sets).map { rangeOf(it).toList() } +
                         listOfNotNull((total until values.size).toList().takeIf { it.isNotEmpty() })
                     groups.forEachIndexed { g, group ->
@@ -3039,7 +3205,7 @@ fun PerSetResultsModalDialog(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = if (isSet) "Подход ${g + 1}" else "Дополнительно",
+                                    text = if (isSet) "Подход ${g + 1}" else "Дополнительные значения",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = cs.onSurfaceVariant,
                                     modifier = Modifier.align(Alignment.CenterVertically)
@@ -3087,7 +3253,7 @@ fun PerSetResultsModalDialog(
                     TextButton(onClick = { values.add("") }) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Ещё попытка")
+                        Text(if (isTimed) "Ещё подход" else "Ещё повторение")
                     }
                 }
             }
@@ -3274,6 +3440,7 @@ fun formatSetResultsBreakdown(res: ExerciseResult): String {
             ResultUnit.CM -> "${valNum.toInt()} см"
             ResultUnit.KG -> "${valNum.toInt()} кг"
             ResultUnit.REPS -> "${valNum.toInt()} повторений"
+            ResultUnit.NONE -> ""
         }
     }
 
@@ -3303,6 +3470,7 @@ fun formatPairedResult(res: ExerciseResult): String {
         }
         ResultUnit.CM -> "${res.result.toInt()} см"
         ResultUnit.REPS -> "${res.result.toInt()} повторений"
+        ResultUnit.NONE -> ""
     }
 }
 
@@ -3332,6 +3500,7 @@ fun getUnitTitle(unit: ResultUnit): String {
         ResultUnit.M -> "м"
         ResultUnit.REPS -> "повторений"
         ResultUnit.SECONDS -> "сек"
+        ResultUnit.NONE -> "без измерения"
     }
 }
 
