@@ -1,5 +1,6 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.ui.components.ExpandableTextField
 import com.example.diarytripeljump.ui.components.coachTarget
 import com.example.diarytripeljump.data.HelpTopic
 import androidx.compose.animation.animateColorAsState
@@ -287,7 +288,7 @@ fun ExerciseEditorDialog(
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
-                        OutlinedTextField(
+                        ExpandableTextField(
                             value = name,
                             onValueChange = {
                                 name = it
@@ -299,7 +300,8 @@ fun ExerciseEditorDialog(
                             supportingText = if (showErrors && name.isBlank()) {
                                 { Text("Введите название") }
                             } else null,
-                            singleLine = true,
+                            singleLine = false,
+                            maxLines = 3,
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                             textStyle = MaterialTheme.typography.titleMedium,
                             shape = RoundedCornerShape(14.dp),
@@ -381,11 +383,12 @@ fun ExerciseEditorDialog(
                                 } else {
                                     // название можно продолжить после свойств: «… в шиповках с разбега»
                                     Text("+", style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant)
-                                    OutlinedTextField(
+                                    ExpandableTextField(
                                         value = nameAfter,
                                         onValueChange = { nameAfter = it },
                                         placeholder = { Text("дальше в названии…") },
-                                        singleLine = true,
+                                        singleLine = false,
+                                        maxLines = 3,
                                         textStyle = MaterialTheme.typography.labelLarge,
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier.widthIn(min = 160.dp).coachTarget("builder.after")
@@ -496,7 +499,15 @@ fun ExerciseEditorDialog(
                                                     }
                                                     picked[i] = p.copy(valueText = text)
                                                 },
-                                                label = { Text("${p.name}: вес или размер") },
+                                                // Одна строка удерживает поля на общей высоте; название остаётся видно в подписи.
+                                                label = {
+                                                    Text(
+                                                        "${p.name}: вес или размер",
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                    )
+                                                },
                                                 suffix = { Text(getUnitTitle(p.unit)) },
                                                 isError = showErrors && error != null,
                                                 supportingText = when {

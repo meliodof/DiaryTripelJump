@@ -61,6 +61,7 @@ import androidx.compose.runtime.mutableStateOf
 import com.example.diarytripeljump.data.Competition
 import com.example.diarytripeljump.data.CompetitionPhase
 import com.example.diarytripeljump.data.phase
+import com.example.diarytripeljump.data.performanceDates
 import com.example.diarytripeljump.data.CompetitionStatus
 import com.example.diarytripeljump.data.RecordEvent
 import com.example.diarytripeljump.data.SeasonStats
@@ -224,9 +225,12 @@ fun DiaryScreen(
             item {
                 val next = competitions
                     .filter { it.phase(todayStart) != CompetitionPhase.PAST }
-                    .minByOrNull { it.date }
+                    .mapNotNull { competition ->
+                        competition.performanceDates().firstOrNull { it >= todayStart }?.let { competition to it }
+                    }
+                    .minByOrNull { it.second }
                 if (next != null) {
-                    NextCompetitionHero(competition = next, onClick = { onNavigate(Routes.COMPETITIONS) })
+                    NextCompetitionHero(competition = next.first, performanceDate = next.second, onClick = { onNavigate(Routes.COMPETITIONS) })
                 } else {
                     EmptyState(
                         icon = Icons.Default.EventAvailable,
@@ -526,11 +530,12 @@ private fun BirthdayBanner() {
 @Composable
 private fun NextCompetitionHero(
     competition: Competition,
+    performanceDate: Long,
     onClick: () -> Unit
 ) {
     val extra = MaterialTheme.extraColors
     val onHero = extra.onHero
-    val days = daysUntil(competition.date)
+    val days = daysUntil(performanceDate)
     val countdown = when {
         days <= 0 -> "Сегодня"
         days == 1 -> "Завтра"
@@ -589,7 +594,7 @@ private fun NextCompetitionHero(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    HeroInfo(icon = Icons.Default.Event, text = formatDateShort(competition.date), color = onHero)
+                    HeroInfo(icon = Icons.Default.Event, text = formatDateShort(performanceDate), color = onHero)
                     HeroInfo(icon = Icons.Default.Place, text = place, color = onHero, modifier = Modifier.weight(1f))
                 }
             }

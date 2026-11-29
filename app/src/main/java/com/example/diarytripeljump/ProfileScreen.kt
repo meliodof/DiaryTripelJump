@@ -599,29 +599,32 @@ fun EditProfileDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    ExpandableTextField(
                         value = firstNameText,
                         onValueChange = { firstNameText = it },
                         label = { Text("Имя") },
-                        singleLine = true,
+                        singleLine = false,
+                        maxLines = 2,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
+                    ExpandableTextField(
                         value = lastNameText,
                         onValueChange = { lastNameText = it },
                         label = { Text("Фамилия") },
-                        singleLine = true,
+                        singleLine = false,
+                        maxLines = 2,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
                 }
-                OutlinedTextField(
+                ExpandableTextField(
                     value = nicknameText,
                     onValueChange = { nicknameText = it.removePrefix("@").trim() },
                     label = { Text("Никнейм") },
                     prefix = { Text("@") },
-                    singleLine = true,
+                    singleLine = false,
+                    maxLines = 3,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )

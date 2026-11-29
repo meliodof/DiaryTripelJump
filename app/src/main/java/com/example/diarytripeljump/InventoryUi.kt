@@ -1,5 +1,6 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.ui.components.ExpandableTextField
 import com.example.diarytripeljump.data.HelpTopic
 import com.example.diarytripeljump.ui.components.LocalConfirm
 import androidx.compose.foundation.layout.Arrangement
@@ -69,7 +70,7 @@ fun CreateInventoryDialog(
         title = { FormHelpRow(HelpTopic.F_INVENTORY) { Text(text = if (initial == null) "Новый инвентарь" else "Изменить инвентарь", fontWeight = FontWeight.Bold) } },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
+                ExpandableTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Название (например, Барьер, Гиря)") },
@@ -77,7 +78,8 @@ fun CreateInventoryDialog(
                     supportingText = if (showError && error != null) {
                         { Text(error) }
                     } else null,
-                    singleLine = true,
+                    singleLine = false,
+                    maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(

@@ -1,5 +1,6 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.data.performanceDates
 import com.example.diarytripeljump.data.HelpTopic
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -133,6 +134,7 @@ fun TrainingsScreen(
     var warningMessage by remember { mutableStateOf<String?>(null) }
     var trainingToDelete by remember { mutableStateOf<TrainingWithExercises?>(null) }
     var exerciseToRemove by remember { mutableStateOf<Pair<TrainingWithExercises, ExerciseResult>?>(null) }
+    var exerciseToEdit by remember { mutableStateOf<ExerciseResult?>(null) }
     // перенос дня перетаскиванием в календаре ждёт подтверждения
     var pendingMove by remember { mutableStateOf<Pair<Long, Long>?>(null) }
 
@@ -299,6 +301,7 @@ fun TrainingsScreen(
                         },
                         onDeleteClick = { trainingToDelete = trainingItem },
                         onDeleteExercise = { exerciseToRemove = trainingItem to it },
+                        onEditExercise = { exerciseToEdit = it },
                         onOpenExercise = { openedExercise = it }
                     )
                 }
@@ -378,6 +381,20 @@ fun TrainingsScreen(
                 ) { Text("Удалить") }
             },
             dismissButton = { TextButton(onClick = { exerciseToRemove = null }) { Text("Отмена") } }
+        )
+    }
+
+    exerciseToEdit?.let { result ->
+        EditExerciseResultDialog(
+            result = result,
+            exercisesList = exercisesList,
+            inventoryItems = inventoryItems,
+            inventoryActions = viewModel.inventoryActions,
+            onDismiss = { exerciseToEdit = null },
+            onSave = { input ->
+                viewModel.updateExerciseResultEntry(result, input)
+                exerciseToEdit = null
+            }
         )
     }
 
@@ -715,7 +732,7 @@ fun PeriodEditorDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedTextField(
+                ExpandableTextField(
                     value = name,
                     onValueChange = {
                         name = it
@@ -726,7 +743,8 @@ fun PeriodEditorDialog(
                     supportingText = if (showNameError) {
                         { Text("Введите название") }
                     } else null,
-                    singleLine = true,
+                    singleLine = false,
+                    maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
                 // Даты выбираются одним календарём-диапазоном; быстрые варианты — от даты начала
@@ -957,7 +975,7 @@ fun CompactTrainingCalendarWidget(
         trainingsList.filter { it.training.isSkipped }.map { calDayKey(it.training.date) }.toSet()
     }
     val competitionKeys = remember(competitionsList) {
-        competitionsList.map { calDayKey(it.date) }.toSet()
+        competitionsList.flatMap { it.performanceDates() }.map(::calDayKey).toSet()
     }
 
     // Границы периодов — по началу дня, чтобы сравнение было по датам, а не по времени
@@ -1320,6 +1338,85 @@ private fun ExerciseResult.recordKey(): String = RecordsEngine.exerciseRecordKey
     RecordsEngine.recordInventory(inventoryName, inventoryUnit, inventoryValue, resultUnit)
 )
 
+private fun ExerciseResult.toEditorInput(): ExerciseResultInput {
+    val (primary, secondary) = extractPrimarySecondaryValues(this)
+    val loaded = RecordsEngine.isLoadedImplement(inventoryUnit, resultUnit)
+    return ExerciseResultInput(
+        exerciseId = exerciseId,
+        exerciseName = exerciseName,
+        result = result,
+        unit = resultUnit,
+        primaryValue = primary,
+        secondaryValue = secondary,
+        sets = sets,
+        reps = reps,
+        setResults = setResultsJson?.split(",")?.mapNotNull { it.toDoubleOrNull() }.orEmpty(),
+        isSingleLeg = isSingleLeg,
+        legSide = legSide,
+        inventoryName = inventoryName,
+        inventoryUnit = inventoryUnit,
+        inventoryValue = inventoryValue.takeUnless { loaded },
+        inSpikes = inSpikes,
+        runUp = runUpJson?.let(RunUp::decode),
+        titleLayout = titleLayout,
+        repsPerSet = SetResults.parseReps(repsPerSetJson),
+        isTimed = isTimed,
+        notes = notes,
+        attemptNotes = attemptNotesJson
+    )
+}
+
+/** Редактирование одного упражнения из карточки тренировки, без открытия формы всей тренировки. */
+@Composable
+private fun EditExerciseResultDialog(
+    result: ExerciseResult,
+    exercisesList: List<Exercise>,
+    inventoryItems: List<InventoryItem>,
+    inventoryActions: InventoryActions,
+    onDismiss: () -> Unit,
+    onSave: (ExerciseResultInput) -> Unit
+) {
+    var input by remember(result.id) { mutableStateOf(result.toEditorInput()) }
+    var showExerciseBuilder by remember { mutableStateOf(false) }
+    val catalogExercise = exercisesList.firstOrNull { it.id == result.exerciseId }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Изменить упражнение", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ExerciseResultEditorCard(
+                    input = input,
+                    onUpdate = { input = it },
+                    onRemove = {},
+                    modifier = Modifier.fillMaxWidth(),
+                    showRemoveAction = false,
+                    onEditExercise = { showExerciseBuilder = true }
+                )
+            }
+        },
+        confirmButton = { Button(onClick = { onSave(input) }) { Text("Сохранить") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
+
+    if (showExerciseBuilder) {
+        ExerciseEditorDialog(
+            initial = catalogExercise,
+            initialConfig = input.toConfig(catalogExercise?.categoryName ?: "Пользовательские"),
+            inventoryItems = inventoryItems,
+            inventoryActions = inventoryActions,
+            onDismiss = { showExerciseBuilder = false },
+            onConfirm = { config ->
+                input = input.withConfig(config)
+                showExerciseBuilder = false
+            }
+        )
+    }
+}
+
 /** Подробности упражнения из сохранённой тренировки: все подходы, лучший результат и сравнение с рекордом. */
 @Composable
 private fun ExerciseResultDetailsDialog(
@@ -1429,6 +1526,7 @@ fun TrainingSessionCard(
     onEditClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onDeleteExercise: (ExerciseResult) -> Unit = {},
+    onEditExercise: (ExerciseResult) -> Unit = {},
     /** Нажатие на упражнение открывает его подробности. */
     onOpenExercise: (ExerciseResult) -> Unit = {}
 ) {
@@ -1508,7 +1606,7 @@ fun TrainingSessionCard(
                 ) {
                     HorizontalDivider(color = cs.outlineVariant)
 
-                    exercisesToRender.forEach { row ->
+                    exercisesToRender.forEachIndexed { rowIndex, row ->
                         val exRes = row.result
                         val exName = row.name
                         val best = row.best
@@ -1562,6 +1660,17 @@ fun TrainingSessionCard(
                                 )
                             }
                             IconButton(
+                                onClick = { onEditExercise(exRes) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Изменить упражнение",
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            IconButton(
                                 onClick = { onDeleteExercise(exRes) },
                                 modifier = Modifier.size(28.dp)
                             ) {
@@ -1572,6 +1681,12 @@ fun TrainingSessionCard(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
+                        }
+                        if (rowIndex < exercisesToRender.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 2.dp),
+                                color = cs.outlineVariant.copy(alpha = 0.7f)
+                            )
                         }
                     }
 
@@ -1763,7 +1878,7 @@ fun AddTrainingDialog(
                     Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
 
-                OutlinedTextField(
+                ExpandableTextField(
                     value = trainingNotes,
                     onValueChange = { trainingNotes = it.take(NOTES_MAX) },
                     label = { Text("Заметка к тренировке") },
@@ -1793,7 +1908,7 @@ fun AddTrainingDialog(
                     )
                     if (allowExerciseReorder && addedExerciseInputs.size > 1) {
                         Text(
-                            text = "Удерживайте точечную ручку слева и перетаскивайте упражнение, чтобы изменить порядок.",
+                            text = "Удерживайте название упражнения и перетащите его, чтобы изменить порядок.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1810,7 +1925,7 @@ fun AddTrainingDialog(
                                 addedExerciseInputs = reordered
                             }
                         }
-                        val dragHandle = Modifier.pointerInput(Unit) {
+                        val dragModifier = Modifier.pointerInput(Unit) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = {
                                     val indexNow = currentIndex
@@ -1836,9 +1951,9 @@ fun AddTrainingDialog(
                         }
                         ExerciseResultEditorCard(
                             input = input,
-                            showDragHandle = allowExerciseReorder && addedExerciseInputs.size > 1,
+                            allowReorder = allowExerciseReorder && addedExerciseInputs.size > 1,
                             startCollapsed = !allowExerciseReorder,
-                            dragHandleModifier = dragHandle,
+                            dragModifier = dragModifier,
                             modifier = Modifier
                                 .onGloballyPositioned { exerciseCardBounds[index] = it.boundsInRoot() }
                                 .alpha(if (draggingExerciseIndex == index) 0.55f else 1f),
@@ -2234,9 +2349,10 @@ fun ExerciseResultEditorCard(
     onUpdate: (ExerciseResultInput) -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
-    showDragHandle: Boolean = false,
-    dragHandleModifier: Modifier = Modifier,
+    allowReorder: Boolean = false,
+    dragModifier: Modifier = Modifier,
     startCollapsed: Boolean = false,
+    showRemoveAction: Boolean = true,
     /** Открыть конструктор: поменять снаряд, шиповки, ногу или название этого упражнения. */
     onEditExercise: () -> Unit = {}
 ) {
@@ -2306,18 +2422,20 @@ fun ExerciseResultEditorCard(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Полное название со снарядом, шиповками и ногой; нажатие открывает конструктор
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Полное название получает всю ширину карточки. Долгое нажатие на него меняет порядок.
                 Column(
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
+                        .then(if (allowReorder) dragModifier else Modifier)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = onEditExercise)
                         .padding(vertical = 2.dp)
+                        .semantics {
+                            if (allowReorder) {
+                                contentDescription = "${input.styledTitle()}. Удерживайте и перетащите, чтобы изменить порядок упражнения"
+                            }
+                        }
                 ) {
                     Text(
                         text = input.styledTitle(),
@@ -2325,44 +2443,34 @@ fun ExerciseResultEditorCard(
                         color = cs.onSurface
                     )
                 }
-                if (showDragHandle) {
-                    Box(
-                        modifier = Modifier.size(48.dp).then(dragHandleModifier).semantics {
-                            contentDescription = "Удерживайте и перетащите упражнение"
-                        },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            repeat(3) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    repeat(2) {
-                                        Box(Modifier.size(3.dp).background(cs.onSurfaceVariant, CircleShape))
-                                    }
-                                }
-                            }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (expanded) "Свернуть параметры упражнения" else "Показать параметры упражнения",
+                            tint = cs.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onEditExercise) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Изменить снаряд, шиповки или ногу",
+                            tint = cs.onSurfaceVariant
+                        )
+                    }
+                    if (showRemoveAction) {
+                        IconButton(onClick = onRemove) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Убрать упражнение",
+                                tint = cs.onSurfaceVariant
+                            )
                         }
                     }
-                }
-                IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(40.dp)) {
-                    Icon(
-                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = if (expanded) "Свернуть параметры упражнения" else "Показать параметры упражнения",
-                        tint = cs.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onEditExercise) {
-                    Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = "Изменить снаряд, шиповки или ногу",
-                        tint = cs.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onRemove) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Убрать упражнение",
-                        tint = cs.onSurfaceVariant
-                    )
                 }
             }
 
@@ -2498,7 +2606,7 @@ fun ExerciseResultEditorCard(
             // Заметка к упражнению: поле появляется по нажатию, чтобы не перегружать карточку
             var notesOpen by remember(input.exerciseName) { mutableStateOf(!input.notes.isNullOrBlank()) }
             if (notesOpen) {
-                OutlinedTextField(
+                ExpandableTextField(
                     value = input.notes.orEmpty(),
                     onValueChange = { onUpdate(input.copy(notes = it.take(NOTES_MAX))) },
                     label = { Text("Заметка к упражнению") },
@@ -3381,12 +3489,13 @@ fun MarkSkippedDayDialog(
                 }
 
                 if (selectedReasonOption == "✏️ Другая причина") {
-                    OutlinedTextField(
+                    ExpandableTextField(
                         value = customReasonText,
                         onValueChange = { customReasonText = it },
                         label = { Text("Укажите причину пропуска") },
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
+                        singleLine = false,
+                        maxLines = 4
                     )
                 }
             }

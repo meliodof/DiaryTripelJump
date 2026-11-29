@@ -1,5 +1,6 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.ui.components.ExpandableTextField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -125,7 +126,7 @@ fun AssistantScreen(viewModel: DiaryViewModel, onBack: () -> Unit, onNavigate: (
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedTextField(
+            ExpandableTextField(
                 value = input,
                 onValueChange = { input = it.take(500) },
                 placeholder = { Text("Например: как прошла неделя?") },

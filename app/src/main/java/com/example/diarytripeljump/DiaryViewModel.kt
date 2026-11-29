@@ -694,6 +694,67 @@ class DiaryViewModel(
         viewModelScope.launch { repository.deleteExerciseResult(result) }
     }
 
+    /** Обновляет только одно выполнение упражнения в тренировке, не пересоздавая остальные записи. */
+    fun updateExerciseResultEntry(existing: ExerciseResult, input: ExerciseResultInput) {
+        viewModelScope.launch {
+            repository.inTransaction {
+                val allExercises = repository.getAllExercises().first()
+                val byVariant = allExercises.firstOrNull { it.variantKey() == input.variantKey() }
+                val exerciseId = byVariant?.id ?: run {
+                    val created = Exercise(
+                        name = input.exerciseName,
+                        categoryName = when {
+                            TripleJump.isExercise(input.exerciseName) -> TripleJump.CATEGORY
+                            input.runUp != null -> "Прыжковое упражнение"
+                            else -> "Пользовательские"
+                        },
+                        defaultUnit = input.unit,
+                        isSingleLeg = input.isSingleLeg,
+                        legSide = input.legSide,
+                        inventoryName = input.inventoryName,
+                        inventoryUnit = input.inventoryUnit,
+                        inventoryValue = input.inventoryValue,
+                        inSpikes = input.inSpikes,
+                        titleLayout = input.titleLayout
+                    )
+                    repository.insertExercise(created)
+                }
+                val hasInventory = !input.inventoryName.isNullOrBlank()
+                val loaded = hasInventory && RecordsEngine.isLoadedImplement(input.inventoryUnit, input.unit)
+                repository.updateExerciseResult(
+                    existing.copy(
+                        exerciseId = exerciseId,
+                        exerciseName = input.exerciseName,
+                        result = input.result,
+                        resultUnit = input.unit,
+                        sets = input.sets,
+                        reps = input.reps,
+                        setResultsJson = input.setResults.takeIf { it.isNotEmpty() }?.joinToString(","),
+                        isSingleLeg = input.isSingleLeg,
+                        legSide = input.legSide,
+                        inventoryName = input.inventoryName.takeIf { hasInventory },
+                        inventoryUnit = input.inventoryUnit.takeIf { hasInventory },
+                        inventoryValue = when {
+                            !hasInventory -> null
+                            loaded -> input.result.takeIf { it > 0 }
+                            else -> input.inventoryValue
+                        },
+                        inSpikes = input.inSpikes,
+                        runUpJson = input.runUp?.let { attempts ->
+                            if (TripleJump.isExercise(input.exerciseName)) attempts.takeIf { list -> list.any { !it.isEmpty } }?.let(RunUp::encodeAll)
+                            else RunUp.encode(attempts)
+                        },
+                        titleLayout = input.titleLayout,
+                        repsPerSetJson = input.repsPerSet?.joinToString(","),
+                        isTimed = input.isTimed,
+                        notes = input.notes?.trim()?.takeIf { it.isNotEmpty() },
+                        attemptNotesJson = input.attemptNotes
+                    )
+                )
+            }
+        }
+    }
+
     // --- Inventory ---
     fun addInventory(name: String, unit: ResultUnit?) {
         val clean = name.trim()
@@ -780,7 +841,13 @@ class DiaryViewModel(
         date: Long = System.currentTimeMillis(),
         eventType: String = "Тройной прыжок",
         runUpJson: String? = null,
-        qualification: QualificationInput = QualificationInput()
+        qualification: QualificationInput = QualificationInput(),
+        periodStartDate: Long? = null,
+        periodEndDate: Long? = null,
+        qualificationDate: Long? = null,
+        qualificationTime: String? = null,
+        finalDate: Long? = null,
+        finalTime: String? = null
     ) {
         viewModelScope.launch {
             val fullAddr = address ?: listOfNotNull(country, city, streetAndNumber).joinToString(", ")
@@ -804,7 +871,13 @@ class DiaryViewModel(
                     runUpJson = runUpJson,
                     qualificationAttemptsJson = qualification.attemptsJson,
                     qualificationRunUpJson = qualification.runUpJson,
-                    qualifiedForFinal = qualification.qualified
+                    qualifiedForFinal = qualification.qualified,
+                    periodStartDate = periodStartDate,
+                    periodEndDate = periodEndDate,
+                    qualificationDate = qualificationDate,
+                    qualificationTime = qualificationTime,
+                    finalDate = finalDate,
+                    finalTime = finalTime
                 )
             )
         }

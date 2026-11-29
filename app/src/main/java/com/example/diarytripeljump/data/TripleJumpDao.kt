@@ -26,13 +26,13 @@ interface AthleteProfileDao {
 
 @Dao
 interface CompetitionDao {
-    @Query("SELECT * FROM competitions WHERE status = 'UPCOMING' ORDER BY date ASC")
+    @Query("SELECT * FROM competitions WHERE status = 'UPCOMING' ORDER BY COALESCE(periodStartDate, date) ASC")
     fun getUpcomingCompetitions(): Flow<List<Competition>>
 
-    @Query("SELECT * FROM competitions WHERE status = 'COMPLETED' ORDER BY date DESC")
+    @Query("SELECT * FROM competitions WHERE status = 'COMPLETED' ORDER BY COALESCE(periodStartDate, date) DESC")
     fun getCompletedCompetitions(): Flow<List<Competition>>
 
-    @Query("SELECT * FROM competitions ORDER BY date DESC")
+    @Query("SELECT * FROM competitions ORDER BY COALESCE(periodStartDate, date) DESC")
     fun getAllCompetitions(): Flow<List<Competition>>
 
     @Insert

@@ -59,7 +59,15 @@ data class Competition(
     /** false — квалификация не пройдена, в финале спортсмен не выступал. */
     val qualifiedForFinal: Boolean = true,
     /** Комментарии к попыткам финала и квалификации, формат [AttemptNotes]. */
-    val attemptNotesJson: String? = null
+    val attemptNotesJson: String? = null,
+    /** Общий период проведения; null у старых записей — однодневный старт [date]. */
+    val periodStartDate: Long? = null,
+    val periodEndDate: Long? = null,
+    /** Личное расписание по этапам; date/eventTime остаются датой и временем основного выступления. */
+    val qualificationDate: Long? = null,
+    val qualificationTime: String? = null,
+    val finalDate: Long? = null,
+    val finalTime: String? = null
 )
 
 enum class CompetitionStatus { ONGOING, UPCOMING, COMPLETED, SKIPPED, CANCELLED }

@@ -1,5 +1,6 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.ui.components.ExpandableTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,10 +38,11 @@ fun AttemptNotesDialog(
                 items(lines, key = { it.key }) { line ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(line.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        OutlinedTextField(
+                        ExpandableTextField(
                             value = texts[line.key].orEmpty(),
                             onValueChange = { texts[line.key] = it.take(300) },
                             placeholder = { Text("Комментарий") },
+                            maxLines = 4,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )

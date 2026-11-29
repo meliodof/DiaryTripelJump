@@ -780,18 +780,20 @@ fun AddRecordDialog(
                         Switch(checked = isIndoor, onCheckedChange = { isIndoor = it })
                     }
                     if (!isIndoor) {
-                        OutlinedTextField(
+                        ExpandableTextField(
                             value = weatherText,
                             onValueChange = { weatherText = it },
                             label = { Text("Погода / условия (на улице)") },
-                            singleLine = true,
+                            singleLine = false,
+                            maxLines = 3,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    OutlinedTextField(
+                    ExpandableTextField(
                         value = notesText,
                         onValueChange = { notesText = it },
                         label = { Text("Заметки (необязательно)") },
+                        maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

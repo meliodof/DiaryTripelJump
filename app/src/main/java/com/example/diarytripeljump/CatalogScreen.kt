@@ -1,5 +1,6 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.ui.components.ExpandableTextField
 import com.example.diarytripeljump.ui.components.coachTarget
 import com.example.diarytripeljump.ui.components.LocalConfirm
 import com.example.diarytripeljump.data.HelpTopic
@@ -612,18 +613,20 @@ fun ComplexEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(
+                ExpandableTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Название комплекса") },
                     isError = showError && name.isBlank(),
-                    singleLine = true,
+                    singleLine = false,
+                    maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                ExpandableTextField(
                     value = description,
                     onValueChange = { description = it },
                     label = { Text("Описание (необязательно)") },
+                    maxLines = 4,
                     modifier = Modifier.fillMaxWidth()
                 )
 

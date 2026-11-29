@@ -1,5 +1,6 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.ui.components.ExpandableTextField
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -210,9 +211,10 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                         "${dayLabel(s.date)} · ${RunUp.describe(RunUpAttempt(boardFeet = s.feet))}",
                         style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant
                     )
-                    OutlinedTextField(
+                    ExpandableTextField(
                         value = text, onValueChange = { text = it.take(300) },
                         placeholder = { Text("Например: сбился на последних шагах") },
+                        maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

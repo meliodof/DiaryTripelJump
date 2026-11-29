@@ -540,6 +540,8 @@ fun rememberTodayStart(): Long {
 fun AppDatePickerDialog(
     initialMillis: Long,
     onDismiss: () -> Unit,
+    minMillis: Long? = null,
+    maxMillis: Long? = null,
     onConfirm: (Long) -> Unit
 ) {
     // DatePicker работает в UTC: переводим локальную дату в UTC-полночь и обратно
@@ -548,14 +550,27 @@ fun AppDatePickerDialog(
         clear()
         set(local.get(java.util.Calendar.YEAR), local.get(java.util.Calendar.MONTH), local.get(java.util.Calendar.DAY_OF_MONTH))
     }.timeInMillis
-    val state = rememberDatePickerState(initialSelectedDateMillis = utcInitial)
+    val selectableDates = remember(minMillis, maxMillis) {
+        object : androidx.compose.material3.SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                val utc = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcTimeMillis }
+                val day = java.util.Calendar.getInstance().apply {
+                    clear()
+                    set(utc.get(java.util.Calendar.YEAR), utc.get(java.util.Calendar.MONTH), utc.get(java.util.Calendar.DAY_OF_MONTH))
+                }.timeInMillis
+                return (minMillis == null || day >= com.example.diarytripeljump.data.startOfDay(minMillis)) &&
+                    (maxMillis == null || day <= com.example.diarytripeljump.data.startOfDay(maxMillis))
+            }
+        }
+    }
+    val state = rememberDatePickerState(initialSelectedDateMillis = utcInitial, selectableDates = selectableDates)
 
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
             TextButton(onClick = {
                 val picked = state.selectedDateMillis
-                if (picked != null) {
+                if (picked != null && selectableDates.isSelectableDate(picked)) {
                     val utc = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply { timeInMillis = picked }
                     val result = java.util.Calendar.getInstance().apply {
                         clear()

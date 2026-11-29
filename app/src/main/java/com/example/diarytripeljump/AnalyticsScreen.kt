@@ -1,5 +1,6 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.ui.components.ExpandableTextField
 import com.example.diarytripeljump.ui.components.coachTarget
 import com.example.diarytripeljump.ui.components.LocalConfirm
 import com.example.diarytripeljump.data.HelpTopic
@@ -190,6 +191,8 @@ fun AnalyticsScreen(
     val athleteProfile by viewModel.athleteProfile.collectAsState()
     val trainings by viewModel.allTrainingsWithExercises.collectAsState()
     val competitions by viewModel.allCompetitions.collectAsState()
+    var showTrainingSummary by rememberSaveable { mutableStateOf(false) }
+    if (showTrainingSummary) TrainingSummaryDialog(trainings) { showTrainingSummary = false }
     val now = remember { System.currentTimeMillis() }
     // кратко о разбеге на карточке раздела: последняя тренировка с отметками
     val lastRunUp = remember(trainings, competitions) { RunUpTarget.build(runUpShots(trainings, competitions), RunUpScope.Last, now) }
@@ -206,6 +209,14 @@ fun AnalyticsScreen(
             contentPadding = screenContentPadding(inner),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item(key = "training_summary") {
+                AppCard(onClick = { showTrainingSummary = true }) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Сводка тренировок", style = MaterialTheme.typography.titleMedium)
+                        Text("Количество, упражнения, подходы, длительность и пропуски за выбранный период", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
             item(key = "visualization") {
                 AppCard(modifier = Modifier.coachTarget("analytics.visualization"), onClick = onOpenVisualization) {
                     Row(
@@ -979,11 +990,12 @@ private fun ChartSettingsDialog(
         title = { FormHelpRow(HelpTopic.F_CHART_SETTINGS) { Text("Настройки графика") } },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+                ExpandableTextField(
                     value = chart.title,
                     onValueChange = { chart = chart.copy(title = it.take(60)) },
                     label = { Text("Название") },
-                    singleLine = true,
+                    singleLine = false,
+                    maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Вид графика", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)

@@ -34,6 +34,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.diarytripeljump.data.CompetitionPhase
+import com.example.diarytripeljump.data.startOfDay
+import com.example.diarytripeljump.data.competitionScheduleError
 import com.example.diarytripeljump.data.phase
 import com.example.diarytripeljump.ui.components.*
 import com.example.diarytripeljump.ui.theme.NumberLarge
@@ -59,7 +61,7 @@ fun CompetitionsScreen(
     // Раздел определяется по дате и обновляется автоматически (в полночь)
     val todayStart = rememberTodayStart()
     val upcomingList = remember(competitionsList, todayStart) {
-        competitionsList.filter { it.phase(todayStart) == CompetitionPhase.UPCOMING }.sortedBy { it.date }
+        competitionsList.filter { it.phase(todayStart) == CompetitionPhase.UPCOMING }.sortedBy { it.periodStartDate ?: it.date }
     }
     val currentList = remember(competitionsList, todayStart) {
         competitionsList.filter { it.phase(todayStart) == CompetitionPhase.CURRENT }.sortedBy { it.date }
@@ -159,7 +161,7 @@ fun CompetitionsScreen(
         AddOrEditCompetitionDialog(
             competitionToEdit = null,
             onDismiss = { showAddDialog = false },
-            onConfirm = { name, country, city, streetAndNumber, eventTime, hasQual, qualStandard, didNotQual, placement, attemptsJson, date, runUpJson, qualification ->
+            onConfirm = { name, country, city, streetAndNumber, eventTime, hasQual, qualStandard, didNotQual, placement, attemptsJson, date, runUpJson, qualification, periodStart, periodEnd, qualificationDate, qualificationTime, finalDate, finalTime ->
                 viewModel.addCompetition(
                     name = name,
                     country = country,
@@ -174,7 +176,13 @@ fun CompetitionsScreen(
                     date = date,
                     eventType = "Тройной прыжок",
                     runUpJson = runUpJson,
-                    qualification = qualification
+                    qualification = qualification,
+                    periodStartDate = periodStart,
+                    periodEndDate = periodEnd,
+                    qualificationDate = qualificationDate,
+                    qualificationTime = qualificationTime,
+                    finalDate = finalDate,
+                    finalTime = finalTime
                 )
                 showAddDialog = false
             }
@@ -186,7 +194,7 @@ fun CompetitionsScreen(
         AddOrEditCompetitionDialog(
             competitionToEdit = editingCompetition,
             onDismiss = { editingCompetition = null },
-            onConfirm = { name, country, city, streetAndNumber, eventTime, hasQual, qualStandard, didNotQual, placement, attemptsJson, date, runUpJson, qualification ->
+            onConfirm = { name, country, city, streetAndNumber, eventTime, hasQual, qualStandard, didNotQual, placement, attemptsJson, date, runUpJson, qualification, periodStart, periodEnd, qualificationDate, qualificationTime, finalDate, finalTime ->
                 val fullAddr = listOfNotNull(country, city, streetAndNumber).joinToString(", ")
                 val updated = editingCompetition!!.copy(
                     name = name,
@@ -205,7 +213,13 @@ fun CompetitionsScreen(
                     runUpJson = runUpJson,
                     qualificationAttemptsJson = qualification.attemptsJson,
                     qualificationRunUpJson = qualification.runUpJson,
-                    qualifiedForFinal = qualification.qualified
+                    qualifiedForFinal = qualification.qualified,
+                    periodStartDate = periodStart,
+                    periodEndDate = periodEnd,
+                    qualificationDate = qualificationDate,
+                    qualificationTime = qualificationTime,
+                    finalDate = finalDate,
+                    finalTime = finalTime
                 )
                 confirm.save("Соревнование «${updated.name}»") {
                     viewModel.updateCompetition(updated)
@@ -284,6 +298,7 @@ private fun compDaysUntil(timestamp: Long): Int {
 }
 
 /** Карточка старта в стиле «билета»: слева плашка с датой, справа название, статусы и детали. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CompetitionCardItem(
     competition: Competition,
@@ -297,24 +312,28 @@ fun CompetitionCardItem(
     val cs = MaterialTheme.colorScheme
     val extra = MaterialTheme.extraColors
     val isSkipped = competition.status == CompetitionStatus.SKIPPED
-    val days = compDaysUntil(competition.date)
-    val isToday = days == 0 && !isSkipped
-    val isFuture = days > 0 && !isSkipped
+    val periodStart = competition.periodStartDate ?: competition.date
+    val periodEnd = competition.periodEndDate ?: competition.date
+    val currentPhase = competition.phase(startOfDay(System.currentTimeMillis()))
+    val days = compDaysUntil(periodStart)
+    val isToday = currentPhase == CompetitionPhase.CURRENT && startOfDay(periodStart) == startOfDay(System.currentTimeMillis()) && !isSkipped
+    val isOngoing = currentPhase == CompetitionPhase.CURRENT && !isToday && !isSkipped
+    val isFuture = currentPhase == CompetitionPhase.UPCOMING && !isSkipped
 
     val badgeContainer = when {
         isSkipped -> cs.errorContainer
-        isToday -> cs.primary
+        isToday || isOngoing -> cs.primary
         isFuture -> cs.tertiaryContainer
         else -> cs.surfaceContainerHigh
     }
     val badgeContent = when {
         isSkipped -> cs.onErrorContainer
-        isToday -> cs.onPrimary
+        isToday || isOngoing -> cs.onPrimary
         isFuture -> cs.onTertiaryContainer
         else -> cs.onSurfaceVariant
     }
 
-    val cal = remember(competition.date) { Calendar.getInstance().apply { timeInMillis = competition.date } }
+    val cal = remember(periodStart) { Calendar.getInstance().apply { timeInMillis = periodStart } }
     val monthLabel = ShortMonthsUpper[cal.get(Calendar.MONTH)]
     val dayLabel = cal.get(Calendar.DAY_OF_MONTH).toString()
     val fullAddr = competition.address ?: competition.location
@@ -364,8 +383,7 @@ fun CompetitionCardItem(
                             .padding(top = 2.dp),
                         style = MaterialTheme.typography.titleMedium,
                         color = cs.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        // Название читается полностью и переносится на необходимое число строк.
                     )
                     OverflowMenu(
                         modifier = Modifier.offset(y = (-8).dp),
@@ -380,14 +398,15 @@ fun CompetitionCardItem(
                     )
                 }
 
-                // Статусы
-                Row(
+                // Статусы переносятся на следующую строку на узком экране.
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     when {
                         isSkipped -> StatusPill("Пропущено", cs.onErrorContainer, cs.errorContainer, icon = Icons.Default.Block)
                         isToday -> StatusPill("Сегодня", cs.onPrimary, cs.primary)
+                        isOngoing -> StatusPill("Идёт", cs.onPrimary, cs.primary)
                         isFuture -> StatusPill(
                             "Через $days ${pluralRu(days, "день", "дня", "дней")}",
                             cs.onTertiaryContainer,
@@ -434,7 +453,24 @@ fun CompetitionCardItem(
                     if (!fullAddr.isNullOrBlank()) {
                         CompetitionInfoRow(icon = Icons.Default.Place, text = fullAddr)
                     }
-                    if (!competition.eventTime.isNullOrBlank()) {
+                    if (startOfDay(periodStart) != startOfDay(periodEnd)) {
+                        CompetitionInfoRow(icon = Icons.Default.DateRange, text = "Период: ${formatDate(periodStart)} — ${formatDate(periodEnd)}")
+                    }
+                    if (competition.hasQualification && competition.qualificationDate != null) {
+                        CompetitionInfoRow(
+                            icon = Icons.Default.Schedule,
+                            text = "Квалификация: ${formatDate(competition.qualificationDate)}" +
+                                (competition.qualificationTime?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+                        )
+                    }
+                    if (competition.finalDate != null) {
+                        CompetitionInfoRow(
+                            icon = Icons.Default.Schedule,
+                            text = (if (competition.hasQualification) "Финал" else "Выступление") + ": ${formatDate(competition.finalDate)}" +
+                                (competition.finalTime?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+                        )
+                    }
+                    if (competition.qualificationDate == null && competition.finalDate == null && !competition.eventTime.isNullOrBlank()) {
                         CompetitionInfoRow(icon = Icons.Default.Schedule, text = "Время вида: ${competition.eventTime}")
                     }
                     if (competition.hasQualification && !competition.qualificationStandard.isNullOrBlank()) {
@@ -541,7 +577,13 @@ fun AddOrEditCompetitionDialog(
         attemptsJson: String,
         date: Long,
         runUpJson: String?,
-        qualification: QualificationInput
+        qualification: QualificationInput,
+        periodStart: Long,
+        periodEnd: Long,
+        qualificationDate: Long?,
+        qualificationTime: String?,
+        finalDate: Long?,
+        finalTime: String?
     ) -> Unit
 ) {
     var nameText by remember { mutableStateOf(competitionToEdit?.name ?: "") }
@@ -564,10 +606,22 @@ fun AddOrEditCompetitionDialog(
     // Street & Number Combined Field
     var streetAndNumberText by remember { mutableStateOf(competitionToEdit?.streetAndNumber ?: "") }
 
-    // Дата выбирается в календаре, а не тремя выпадающими списками
-    var dateMillis by remember { mutableLongStateOf(competitionToEdit?.date ?: System.currentTimeMillis()) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var timeText by remember { mutableStateOf(competitionToEdit?.eventTime ?: "") }
+    val legacyDate = startOfDay(competitionToEdit?.date ?: System.currentTimeMillis())
+    var periodStartMillis by remember { mutableLongStateOf(competitionToEdit?.periodStartDate ?: legacyDate) }
+    var periodEndMillis by remember { mutableLongStateOf(competitionToEdit?.periodEndDate ?: legacyDate) }
+    var qualificationDateMillis by remember { mutableLongStateOf(competitionToEdit?.qualificationDate ?: legacyDate) }
+    var finalDateMillis by remember { mutableLongStateOf(competitionToEdit?.finalDate ?: legacyDate) }
+    val legacyQualificationOnly = competitionToEdit?.let { it.hasQualification && !it.qualifiedForFinal } == true
+    var qualificationTimeText by remember {
+        mutableStateOf(competitionToEdit?.qualificationTime ?: competitionToEdit?.eventTime
+            ?.takeIf { legacyQualificationOnly }.orEmpty())
+    }
+    var finalTimeText by remember {
+        mutableStateOf(competitionToEdit?.finalTime ?: competitionToEdit?.eventTime
+            ?.takeIf { !legacyQualificationOnly }.orEmpty())
+    }
+    var datePickerTarget by remember { mutableStateOf<CompetitionDateTarget?>(null) }
+    var scheduleError by remember { mutableStateOf<String?>(null) }
 
     var hasQual by remember { mutableStateOf(competitionToEdit?.hasQualification ?: false) }
     var qualStandardText by remember { mutableStateOf(competitionToEdit?.qualificationStandard ?: "") }
@@ -627,7 +681,7 @@ fun AddOrEditCompetitionDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedTextField(
+                ExpandableTextField(
                     value = nameText,
                     onValueChange = {
                         nameText = it
@@ -639,7 +693,8 @@ fun AddOrEditCompetitionDialog(
                     supportingText = if (showNameError && nameText.isBlank()) {
                         { Text("Введите название") }
                     } else null,
-                    singleLine = true,
+                    singleLine = false,
+                    maxLines = 3,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -683,63 +738,95 @@ fun AddOrEditCompetitionDialog(
                 }
 
                 if (isCustomCity) {
-                    OutlinedTextField(
+                    ExpandableTextField(
                         value = customCityText,
                         onValueChange = { customCityText = it },
                         label = { Text("Название города") },
-                        singleLine = true,
+                        singleLine = false,
+                        maxLines = 3,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
 
-                OutlinedTextField(
+                ExpandableTextField(
                     value = streetAndNumberText,
                     onValueChange = { streetAndNumberText = it },
                     label = { Text("Место проведения") },
                     placeholder = { Text("Стадион или адрес") },
-                    singleLine = true,
+                    singleLine = false,
+                    maxLines = 3,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FormSectionTitle("Период проведения")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DateField(
-                        label = "Дата",
-                        millis = dateMillis,
-                        onClick = { showDatePicker = true },
+                        label = "Начало",
+                        millis = periodStartMillis,
+                        onClick = { datePickerTarget = CompetitionDateTarget.PERIOD_START },
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
-                        value = timeText,
-                        onValueChange = { v -> timeText = v.filter { it.isDigit() || it == ':' }.take(5) },
-                        label = { Text("Время") },
-                        placeholder = { Text("14:30") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.width(110.dp)
+                    DateField(
+                        label = "Окончание",
+                        millis = periodEndMillis,
+                        onClick = { datePickerTarget = CompetitionDateTarget.PERIOD_END },
+                        modifier = Modifier.weight(1f)
                     )
+                }
+                FormSwitchRow(
+                    title = "Есть квалификация",
+                    subtitle = "Можно указать расписание обоих этапов",
+                    checked = hasQual,
+                    onChange = { hasQual = it }
+                )
+                FormSectionTitle("Ваше расписание")
+                if (hasQual) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DateField(
+                            label = "Квалификация",
+                            millis = qualificationDateMillis,
+                            onClick = { datePickerTarget = CompetitionDateTarget.QUALIFICATION },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        CompetitionTimeField(
+                            value = qualificationTimeText,
+                            onValueChange = { qualificationTimeText = it; scheduleError = null }
+                        )
+                    }
+                }
+                if (showFinal) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DateField(
+                            label = if (hasQual) "Финал" else "Выступление",
+                            millis = finalDateMillis,
+                            onClick = { datePickerTarget = CompetitionDateTarget.FINAL },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        CompetitionTimeField(
+                            value = finalTimeText,
+                            onValueChange = { finalTimeText = it; scheduleError = null }
+                        )
+                    }
+                }
+                if (scheduleError != null) {
+                    Text(scheduleError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
 
                 FormSectionTitle("Результат")
 
-                OutlinedTextField(
+                ExpandableTextField(
                     value = placementText,
                     onValueChange = { placementText = it },
                     label = { Text("Место") },
                     placeholder = { Text("Например, 3") },
-                    singleLine = true,
+                    singleLine = false,
+                    maxLines = 3,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                FormSwitchRow(
-                    title = "Была квалификация",
-                    subtitle = "Норматив выхода в финал",
-                    checked = hasQual,
-                    onChange = { hasQual = it }
-                )
                 if (hasQual) {
                     OutlinedTextField(
                         value = qualStandardText,
@@ -828,7 +915,12 @@ fun AddOrEditCompetitionDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (nameText.isNotBlank()) {
+                    scheduleError = competitionScheduleError(
+                        periodStartMillis, periodEndMillis,
+                        qualificationDateMillis.takeIf { hasQual }, qualificationTimeText,
+                        finalDateMillis.takeIf { showFinal }, finalTimeText
+                    )
+                    if (nameText.isNotBlank() && scheduleError == null) {
                         val finalCityName = if (isCustomCity) customCityText.ifBlank { "Москва" } else selectedCity
 
                         val finalAttemptsStr = if (!showFinal) "" else (0 until 6).joinToString(", ") { i ->
@@ -850,17 +942,23 @@ fun AddOrEditCompetitionDialog(
                             selectedCountry,
                             finalCityName,
                             streetAndNumberText,
-                            timeText,
+                            (if (showFinal) finalTimeText else qualificationTimeText).trim(),
                             hasQual,
                             qualStandardText,
                             didNotMakeTop8,
                             placementText,
                             finalAttemptsStr,
-                            dateMillis,
+                            if (showFinal) finalDateMillis else qualificationDateMillis,
                             runUpAttempts.takeIf { list -> showFinal && list.any { !it.isEmpty } }?.let { RunUp.encodeAll(it) },
-                            qualification
+                            qualification,
+                            periodStartMillis,
+                            periodEndMillis,
+                            qualificationDateMillis.takeIf { hasQual },
+                            qualificationTimeText.trim().takeIf { hasQual && it.isNotBlank() },
+                            finalDateMillis.takeIf { showFinal },
+                            finalTimeText.trim().takeIf { showFinal && it.isNotBlank() }
                         )
-                    } else {
+                    } else if (nameText.isBlank()) {
                         showNameError = true
                     }
                 }
@@ -895,13 +993,74 @@ fun AddOrEditCompetitionDialog(
         )
     }
 
-    if (showDatePicker) {
+    datePickerTarget?.let { target ->
+        val initial = when (target) {
+            CompetitionDateTarget.PERIOD_START -> periodStartMillis
+            CompetitionDateTarget.PERIOD_END -> periodEndMillis
+            CompetitionDateTarget.QUALIFICATION -> qualificationDateMillis
+            CompetitionDateTarget.FINAL -> finalDateMillis
+        }
         AppDatePickerDialog(
-            initialMillis = dateMillis,
-            onDismiss = { showDatePicker = false },
-            onConfirm = {
-                dateMillis = it
-                showDatePicker = false
+            initialMillis = initial,
+            minMillis = if (target == CompetitionDateTarget.PERIOD_START) null else periodStartMillis,
+            maxMillis = if (target == CompetitionDateTarget.QUALIFICATION || target == CompetitionDateTarget.FINAL) periodEndMillis else null,
+            onDismiss = { datePickerTarget = null },
+            onConfirm = { date ->
+                when (target) {
+                    CompetitionDateTarget.PERIOD_START -> {
+                        periodStartMillis = date
+                        if (periodEndMillis < date) periodEndMillis = date
+                        qualificationDateMillis = qualificationDateMillis.coerceIn(periodStartMillis, periodEndMillis)
+                        finalDateMillis = finalDateMillis.coerceIn(periodStartMillis, periodEndMillis)
+                    }
+                    CompetitionDateTarget.PERIOD_END -> {
+                        periodEndMillis = date
+                        qualificationDateMillis = qualificationDateMillis.coerceIn(periodStartMillis, periodEndMillis)
+                        finalDateMillis = finalDateMillis.coerceIn(periodStartMillis, periodEndMillis)
+                    }
+                    CompetitionDateTarget.QUALIFICATION -> qualificationDateMillis = date
+                    CompetitionDateTarget.FINAL -> finalDateMillis = date
+                }
+                scheduleError = null
+                datePickerTarget = null
+            }
+        )
+    }
+}
+
+private enum class CompetitionDateTarget { PERIOD_START, PERIOD_END, QUALIFICATION, FINAL }
+
+@Composable
+private fun CompetitionTimeField(value: String, onValueChange: (String) -> Unit) {
+    var picking by remember { mutableStateOf(false) }
+    val timeMillis = remember(value) {
+        if (Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]").matches(value)) {
+            Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, value.substringBefore(':').toInt())
+                set(Calendar.MINUTE, value.substringAfter(':').toInt())
+            }.timeInMillis
+        } else null
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TimeField(
+            label = "Время выступления (необязательно)",
+            millis = timeMillis,
+            onClick = { picking = true },
+            modifier = Modifier.weight(1f)
+        )
+        if (value.isNotBlank()) {
+            IconButton(onClick = { onValueChange("") }) {
+                Icon(Icons.Default.Close, contentDescription = "Убрать время выступления")
+            }
+        }
+    }
+    if (picking) {
+        AppTimePickerDialog(
+            initialMillis = timeMillis ?: System.currentTimeMillis(),
+            onDismiss = { picking = false },
+            onConfirm = { hour, minute ->
+                onValueChange(String.format(Locale.ROOT, "%02d:%02d", hour, minute))
+                picking = false
             }
         )
     }
@@ -992,10 +1151,11 @@ fun SkipCompetitionReasonDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(text = "Укажите причину пропуска соревнования '${competition.name}':", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(
+                ExpandableTextField(
                     value = reasonText,
                     onValueChange = { reasonText = it },
                     label = { Text("Причина пропуска") },
+                    maxLines = 4,
                     modifier = Modifier.fillMaxWidth()
                 )
             }

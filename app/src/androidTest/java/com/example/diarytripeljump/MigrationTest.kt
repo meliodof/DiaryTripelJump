@@ -22,6 +22,30 @@ class MigrationTest {
     )
 
     @Test
+    fun migrate28To29_keepsCompetitionAndAddsOptionalSchedule() {
+        helper.createDatabase(dbName, 28).apply {
+            execSQL("INSERT INTO competitions (id, name, date, eventTime, hasQualification, didNotQualifyForFinal, eventType, status, qualifiedForFinal, attemptsJson) VALUES (1, 'Первенство', 1000, '14:30', 0, 0, 'Тройной прыжок', 'COMPLETED', 1, '14.20')")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(dbName, 29, true, *TripleJumpDatabase.ALL_MIGRATIONS)
+        db.query("SELECT name, date, eventTime, attemptsJson, periodStartDate, periodEndDate, qualificationDate, qualificationTime, finalDate, finalTime FROM competitions WHERE id = 1").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("Первенство", c.getString(0))
+            assertEquals(1000L, c.getLong(1))
+            assertEquals("14:30", c.getString(2))
+            assertEquals("14.20", c.getString(3))
+            for (column in 4..9) assertTrue(c.isNull(column))
+        }
+        db.execSQL("UPDATE competitions SET periodStartDate=1000, periodEndDate=3000, qualificationDate=1000, qualificationTime='09:00', finalDate=2000, finalTime='16:00' WHERE id=1")
+        db.query("SELECT qualificationTime, finalDate FROM competitions WHERE id=1").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("09:00", c.getString(0))
+            assertEquals(2000L, c.getLong(1))
+        }
+        db.close()
+    }
+
+    @Test
     fun migrate15To16_keepsExerciseResults() {
         helper.createDatabase(dbName, 15).apply {
             execSQL("INSERT INTO training_sessions (id, date, trainingType, isSkipped) VALUES (1, 1000, 'HYBRID', 0)")

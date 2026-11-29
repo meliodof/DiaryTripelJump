@@ -27,6 +27,7 @@ object TitleGrammar {
 
     private val SPECIAL_GENITIVE = mapOf("гири" to "гирь", "шайбы" to "шайб", "гантели" to "гантелей")
     private val SPECIAL_INSTRUMENTAL = mapOf("мяч" to "мячом", "ключ" to "ключом")
+    private val SPECIAL_DATIVE = mapOf("гири" to "гирям", "шайбы" to "шайбам", "гантели" to "гантелям")
 
     fun legPhrase(isSingleLeg: Boolean, legSide: String?): String? = when {
         !isSingleLeg -> null
@@ -55,17 +56,19 @@ object TitleGrammar {
         return root.length >= 3 && name.lowercase().contains(root)
     }
 
-    private fun isAdjective(word: String): Boolean = listOf("ый", "ий", "ой", "ая", "яя", "ое", "ее").any { word.endsWith(it) }
+    private fun isAdjective(word: String): Boolean = listOf("ый", "ий", "ой", "ая", "яя", "ое", "ее", "ые", "ие").any { word.endsWith(it) }
 
     private fun adjective(word: String, case: Char): String {
         val body = word.dropLast(2)
         return when (word.takeLast(2)) {
             "ая" -> body + (when (case) { 'A' -> "ую"; else -> "ой" })
             "яя" -> body + (when (case) { 'A' -> "юю"; else -> "ей" })
-            "ий" -> body + (when (case) { 'G' -> "его"; 'I' -> "им"; else -> "ий" })
-            "ее" -> body + (when (case) { 'G' -> "его"; 'I' -> "им"; else -> "ее" })
-            "ое" -> body + (when (case) { 'G' -> "ого"; 'I' -> "ым"; else -> "ое" })
-            else -> body + (when (case) { 'G' -> "ого"; 'I' -> "ым"; else -> word.takeLast(2) })
+            "ые" -> body + (when (case) { 'G', 'P' -> "ых"; 'I' -> "ыми"; 'D' -> "ым"; else -> "ые" })
+            "ие" -> body + (when (case) { 'G', 'P' -> "их"; 'I' -> "ими"; 'D' -> "им"; else -> "ие" })
+            "ий" -> body + (when (case) { 'G' -> "его"; 'I' -> "им"; 'D' -> "ему"; 'P' -> "ем"; else -> "ий" })
+            "ее" -> body + (when (case) { 'G' -> "его"; 'I' -> "им"; 'D' -> "ему"; 'P' -> "ем"; else -> "ее" })
+            "ое" -> body + (when (case) { 'G' -> "ого"; 'I' -> "ым"; 'D' -> "ому"; 'P' -> "ом"; else -> "ое" })
+            else -> body + (when (case) { 'G' -> "ого"; 'I' -> "ым"; 'D' -> "ому"; 'P' -> "ом"; else -> word.takeLast(2) })
         }
     }
 
@@ -107,6 +110,32 @@ object TitleGrammar {
         else -> w
     }
 
+    /** Дательный падеж: «по фишкам», «по гантелям», «к тумбе». */
+    private fun dative(w: String): String {
+        SPECIAL_DATIVE[w]?.let { return it }
+        val body = w.dropLast(1)
+        return when {
+            isPlural(w) -> body + if (w.endsWith("ы") || body.lastOrNull() in HARD_ENDINGS) "ам" else "ям"
+            w.endsWith("а") || w.endsWith("я") -> body + "е"
+            w.endsWith("о") -> body + "у"
+            w.endsWith("е") -> body + "ю"
+            w.endsWith("й") -> body + "ю"
+            w.endsWith("ь") -> body + "и"
+            else -> w + "у"
+        }
+    }
+
+    /** Предложный падеж положения на поверхности: «на тумбе», «на высокой тумбе». */
+    private fun prepositional(w: String): String {
+        val body = w.dropLast(1)
+        return when {
+            isPlural(w) -> body + if (w.endsWith("ы") || body.lastOrNull() in HARD_ENDINGS) "ах" else "ях"
+            w.endsWith("а") || w.endsWith("я") || w.endsWith("о") || w.endsWith("е") || w.endsWith("й") -> body + "е"
+            w.endsWith("ь") -> body + "и"
+            else -> w + "е"
+        }
+    }
+
     /** Склоняет название снаряда: [case] G — родительный, I — творительный, A — винительный. */
     fun decline(phrase: String, case: Char): String {
         val words = phrase.trim().lowercase().split(Regex("\\s+"))
@@ -117,6 +146,8 @@ object TitleGrammar {
                 i == words.lastIndex -> when (case) {
                     'G' -> genitive(word)
                     'I' -> instrumental(word)
+                    'D' -> dative(word)
+                    'P' -> prepositional(word)
                     else -> accusative(word)
                 }
                 else -> word
@@ -130,8 +161,18 @@ object TitleGrammar {
     /** Снаряд в названии: «ядра 5 кг», «со штангой», «через барьер 91 см»; пусто, если он уже назван. */
     fun inventoryPhrase(exerciseName: String, inventory: String, value: String): String {
         val low = inventory.lowercase()
+        val base = exerciseName.trimEnd()
+        val trailingPreposition = Regex("\\b(по|с|со|на|через|в|во|к|ко)$", RegexOption.IGNORE_CASE)
+            .find(base)?.groupValues?.get(1)?.lowercase()
         val phrase = when {
             nameHasInventory(exerciseName, inventory) -> ""
+            // Продолжаем предлог, уже введённый в названии: «Бег по» + «Фишки» → «Бег по фишкам».
+            trailingPreposition == "по" || trailingPreposition == "к" || trailingPreposition == "ко" -> decline(inventory, 'D')
+            trailingPreposition == "с" || trailingPreposition == "со" -> decline(inventory, 'I')
+            trailingPreposition == "на" || trailingPreposition == "через" || trailingPreposition == "в" || trailingPreposition == "во" -> decline(inventory, 'A')
+            // Если упражнение выполняется сидя на снаряде, нужен предложный падеж: «сидя на тумбе».
+            base.contains(Regex("\\bсидя\\b", RegexOption.IGNORE_CASE)) && ONTO_ROOTS.any { low.contains(it) } ->
+                "на " + decline(inventory, 'P')
             isThrow(exerciseName) -> decline(inventory, 'G')
             OVER_ROOTS.any { low.contains(it) } -> "через " + decline(inventory, 'A')
             ONTO_ROOTS.any { low.contains(it) } -> "на " + decline(inventory, 'A')
