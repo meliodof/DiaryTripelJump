@@ -51,18 +51,18 @@
         android:textSize="13sp" />
 
     <TextView
-        android:id="@+id/widget_forecast"
+        android:id="@+id/widget_record"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:ellipsize="end"
-        android:maxLines="1"
+        android:maxLines="2"
         android:textColor="@color/widget_accent"
         android:textSize="13sp"
         android:textStyle="bold" />
 
     <TextView
-        android:id="@+id/widget_record"
+        android:id="@+id/widget_forecast"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:ellipsize="end"

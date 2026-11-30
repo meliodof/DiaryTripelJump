@@ -61,13 +61,15 @@ fun TrainingSummaryDialog(rows: List<TrainingWithExercises>, onDismiss: () -> Un
                     item {
                         AppCard {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("По записям в дневнике", style = MaterialTheme.typography.titleMedium)
-                                Text("Тренировок: ${summary.sessions} · пропусков: ${summary.skipped}")
+                                Text("${summary.sessions} ${pluralRu(summary.sessions, "тренировка", "тренировки", "тренировок")}", style = MaterialTheme.typography.headlineSmall)
+                                Text("Пропусков: ${summary.skipped}")
                                 Text("Дней с тренировками: ${summary.activeDays}")
+                                HorizontalDivider()
                                 Text("Записей упражнений: ${summary.exercises}")
                                 Text("В среднем на тренировку: " + if (summary.sessions == 0) "—" else String.format(Locale("ru"), "%.1f", summary.averageExercises))
                                 Text("Разных вариантов упражнений: ${summary.frequencies.size}")
                                 Text("Указанных подходов: ${summary.sets}")
+                                HorizontalDivider()
                                 Text("Общая длительность: ${summary.minutes / 60} ч ${summary.minutes % 60} мин")
                                 Text("Средняя длительность: " + if (summary.durationCount == 0) "—" else "${summary.minutes / summary.durationCount} мин")
                                 Text("Длительность указана у ${summary.durationCount} из ${summary.sessions} тренировок.", style = MaterialTheme.typography.bodySmall)
@@ -76,7 +78,7 @@ fun TrainingSummaryDialog(rows: List<TrainingWithExercises>, onDismiss: () -> Un
                     }
                     item {
                         Text("Частота упражнений", style = MaterialTheme.typography.titleMedium)
-                        Text("Одна запись упражнения считается один раз, независимо от подходов. Пропуски и будущие тренировки исключены. Незаполненные подходы и длительность не восстанавливаются предположениями.", style = MaterialTheme.typography.bodySmall)
+                        Text("Чаще всего выполняемые упражнения — в начале списка.", style = MaterialTheme.typography.bodySmall)
                         OutlinedTextField(query, { query = it }, label = { Text("Найти упражнение") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
                     val shown = summary.frequencies.filter { it.title.contains(query.trim(), ignoreCase = true) }

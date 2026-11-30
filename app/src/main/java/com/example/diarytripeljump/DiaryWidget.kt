@@ -27,7 +27,7 @@ object DiaryWidget {
     private const val KEY_NAME = "start_name"
     private const val KEY_DATE = "start_date"
     private const val KEY_LAST_START = "last_start"
-    private const val KEY_RECORD = "record"
+    private const val KEY_RECORD = "competition_record"
 
     /** Сохраняет данные своего дневника (не демо) и обновляет виджеты, если что-то изменилось. */
     fun save(context: Context, snapshot: WidgetSnapshot) {
@@ -73,8 +73,9 @@ object DiaryWidget {
             v.setViewVisibility(R.id.widget_days_row, View.GONE)
             v.setViewVisibility(R.id.widget_start, View.GONE)
         }
-        v.setTextViewText(R.id.widget_forecast, s.lastStart?.let { "Последний старт: $it" } ?: "Стартов с результатом пока нет")
-        v.setTextViewText(R.id.widget_record, s.record?.let { "Рекорд в тройном: $it" } ?: "")
+        v.setTextViewText(R.id.widget_record, s.record?.let { "Рекорд на соревнованиях: $it" } ?: "Соревновательный рекорд пока не указан")
+        v.setTextViewText(R.id.widget_forecast, s.lastStart?.let { "Последний старт: $it" }.orEmpty())
+        v.setViewVisibility(R.id.widget_forecast, if (s.lastStart == null) View.GONE else View.VISIBLE)
         val open = PendingIntent.getActivity(
             context, 0,
             // виджет открывает раздел аналитики

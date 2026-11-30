@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +58,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -158,6 +162,12 @@ fun IconBadge(
     size: androidx.compose.ui.unit.Dp = 40.dp,
     iconSize: androidx.compose.ui.unit.Dp = 22.dp
 ) {
+    val background = container.compositeOver(MaterialTheme.colorScheme.surface)
+    val foregroundLuminance = tint.luminance()
+    val backgroundLuminance = background.luminance()
+    val contrast = (maxOf(foregroundLuminance, backgroundLuminance) + 0.05f) /
+        (minOf(foregroundLuminance, backgroundLuminance) + 0.05f)
+    val iconColor = if (contrast >= 3f) tint else if (backgroundLuminance > 0.179f) Color.Black else Color.White
     Box(
         modifier = modifier
             .size(size)
@@ -168,7 +178,7 @@ fun IconBadge(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = tint,
+            tint = iconColor,
             modifier = Modifier.size(iconSize)
         )
     }
@@ -309,7 +319,8 @@ fun SegmentedControl(
         color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
         Row(
-            modifier = Modifier.padding(4.dp),
+            modifier = Modifier.selectableGroup().padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             options.forEachIndexed { index, label ->
@@ -328,6 +339,7 @@ fun SegmentedControl(
                         .clip(CircleShape)
                         .background(bg)
                         .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(index) })
+                        .heightIn(min = 48.dp)
                         .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -335,7 +347,8 @@ fun SegmentedControl(
                         text = label,
                         style = if (options.size >= 3) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                         color = fg,
-                        maxLines = 1,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

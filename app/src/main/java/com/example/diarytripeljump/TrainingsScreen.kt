@@ -2417,6 +2417,8 @@ fun ExerciseResultEditorCard(
         )
     }
 
+    val exerciseTitle = input.styledTitle()
+
     AppCard(modifier = modifier, containerColor = cs.surfaceContainerLow) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -2433,12 +2435,12 @@ fun ExerciseResultEditorCard(
                         .padding(vertical = 2.dp)
                         .semantics {
                             if (allowReorder) {
-                                contentDescription = "${input.styledTitle()}. Удерживайте и перетащите, чтобы изменить порядок упражнения"
+                                contentDescription = "${exerciseTitle.text}. Удерживайте и перетащите, чтобы изменить порядок упражнения"
                             }
                         }
                 ) {
                     Text(
-                        text = input.styledTitle(),
+                        text = exerciseTitle,
                         style = MaterialTheme.typography.titleSmall,
                         color = cs.onSurface
                     )

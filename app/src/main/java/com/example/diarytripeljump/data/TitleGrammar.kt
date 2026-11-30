@@ -115,7 +115,7 @@ object TitleGrammar {
         SPECIAL_DATIVE[w]?.let { return it }
         val body = w.dropLast(1)
         return when {
-            isPlural(w) -> body + if (w.endsWith("ы") || body.lastOrNull() in HARD_ENDINGS) "ам" else "ям"
+            isPlural(w) -> body + if (w.endsWith("ы") || body.lastOrNull()?.let { it in HARD_ENDINGS } == true) "ам" else "ям"
             w.endsWith("а") || w.endsWith("я") -> body + "е"
             w.endsWith("о") -> body + "у"
             w.endsWith("е") -> body + "ю"
@@ -129,7 +129,7 @@ object TitleGrammar {
     private fun prepositional(w: String): String {
         val body = w.dropLast(1)
         return when {
-            isPlural(w) -> body + if (w.endsWith("ы") || body.lastOrNull() in HARD_ENDINGS) "ах" else "ях"
+            isPlural(w) -> body + if (w.endsWith("ы") || body.lastOrNull()?.let { it in HARD_ENDINGS } == true) "ах" else "ях"
             w.endsWith("а") || w.endsWith("я") || w.endsWith("о") || w.endsWith("е") || w.endsWith("й") -> body + "е"
             w.endsWith("ь") -> body + "и"
             else -> w + "е"

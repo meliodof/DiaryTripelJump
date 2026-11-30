@@ -94,6 +94,15 @@ class OverviewTest {
     }
 
     @Test
+    fun widgetRecordUsesOnlyCompetitionTripleJump() {
+        val trainingJump = squats(1, 1).copy(exerciseName = TripleJump.FULL, result = 16.8, resultUnit = ResultUnit.M)
+        val trainingOnly = RecordsEngine.build(emptyList(), listOf(trainingJump))
+        assertNull(WidgetSnapshot.of(trainingOnly, emptyList(), now).record)
+        val withOfficialPb = RecordsEngine.build(emptyList(), listOf(trainingJump), profilePb = 14.3 to null)
+        assertEquals(formatRecordValue(14.3, ResultUnit.M), WidgetSnapshot.of(withOfficialPb, emptyList(), now).record)
+    }
+
+    @Test
     fun widgetSnapshot_countsDays() {
         val snap = WidgetSnapshot.of(emptyList(), listOf(Competition(id = 1, name = "Кубок", date = now + 3 * day)), now)
         assertEquals("Кубок", snap.startName)

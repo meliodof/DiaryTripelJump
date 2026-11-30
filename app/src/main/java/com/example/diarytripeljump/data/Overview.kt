@@ -155,8 +155,7 @@ data class WidgetSnapshot(
             val next = competitions
                 .filter { startOfDay(it.date) >= today && it.status != CompetitionStatus.SKIPPED && it.status != CompetitionStatus.CANCELLED && it.status != CompetitionStatus.COMPLETED }
                 .minByOrNull { it.date }
-            val (comp, train) = RecordInsights.mainJumpSplit(records)
-            val best = listOfNotNull(comp, train).maxByOrNull { it.best }
+            val best = RecordInsights.mainJumpSplit(records).first
             val last = PrepAnalysis.starts(competitions, now).firstOrNull()
             return WidgetSnapshot(next?.name, next?.date, last?.let { formatRecordValue(it.result, ResultUnit.M) }, best?.let { formatRecordValue(it.best, it.unit) })
         }

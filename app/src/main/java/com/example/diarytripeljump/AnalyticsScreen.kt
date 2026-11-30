@@ -68,6 +68,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ShowChart
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
@@ -211,9 +212,16 @@ fun AnalyticsScreen(
         ) {
             item(key = "training_summary") {
                 AppCard(onClick = { showTrainingSummary = true }) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Сводка тренировок", style = MaterialTheme.typography.titleMedium)
-                        Text("Количество, упражнения, подходы, длительность и пропуски за выбранный период", style = MaterialTheme.typography.bodySmall)
+                    Row(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        IconBadge(icon = Icons.Default.BarChart, tint = cs.primary, size = 48.dp, iconSize = 26.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text("Сводка тренировок", style = MaterialTheme.typography.titleMedium)
+                            Text("Частота упражнений, подходы и время за период", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        }
                     }
                 }
             }
