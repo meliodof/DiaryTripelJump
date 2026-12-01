@@ -64,3 +64,22 @@ fun Competition.phase(todayStart: Long = startOfDay(System.currentTimeMillis()))
         else -> CompetitionPhase.PAST
     }
 }
+
+data class CompetitionAttempt(val date: Long, val value: Double, val index: Int, val qualification: Boolean) {
+    val key get() = if (qualification) AttemptNotes.qualificationKey(index) else AttemptNotes.finalKey(index)
+}
+
+fun Competition.datedAttempts(today: Long): List<CompetitionAttempt> {
+    if (status == CompetitionStatus.SKIPPED || status == CompetitionStatus.CANCELLED ||
+        !TripleJump.isClassicCompetitionEvent(eventType)) return emptyList()
+    fun stage(raw: String?, day: Long, qualification: Boolean): List<CompetitionAttempt> {
+        if (startOfDay(day) > today) return emptyList()
+        return raw.orEmpty().split(",").mapIndexedNotNull { i, token ->
+            token.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }?.let {
+                CompetitionAttempt(day, it, i, qualification)
+            }
+        }
+    }
+    return stage(qualificationAttemptsJson, qualificationDate ?: date, true) +
+        stage(attemptsJson, finalDate ?: date, false)
+}

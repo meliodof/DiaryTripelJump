@@ -71,6 +71,7 @@ class TripleJumpRepository(
     fun getAllTrainingsWithExercises(): Flow<List<TrainingWithExercises>> = trainingSessionDao.getAllTrainingsWithExercises()
     fun getTrainingWithExercises(sessionId: Long): Flow<TrainingWithExercises?> = trainingSessionDao.getTrainingWithExercises(sessionId)
     suspend fun getTrainingCountBySeason(seasonStart: Long, seasonEnd: Long): Int = trainingSessionDao.getTrainingCountBySeason(seasonStart, seasonEnd)
+    suspend fun markTraining(id: Long, completed: Boolean?, skipped: Boolean) = trainingSessionDao.mark(id, completed, skipped)
     suspend fun insertTrainingSession(session: TrainingSession): Long = trainingSessionDao.insert(session)
     suspend fun updateTrainingSession(session: TrainingSession) = trainingSessionDao.update(session)
     suspend fun deleteTrainingSession(session: TrainingSession) = trainingSessionDao.delete(session)

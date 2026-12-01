@@ -307,6 +307,7 @@ fun CatalogScreen(
         val target = editingExercise
         ExerciseEditorDialog(
             initial = target,
+            initialCategory = EXERCISE_CATEGORIES.getOrNull(categoryFilter - 1),
             inventoryItems = inventoryItems,
             inventoryActions = viewModel.inventoryActions,
             onDismiss = { showExerciseEditor = false },

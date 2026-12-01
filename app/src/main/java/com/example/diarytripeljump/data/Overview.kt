@@ -75,10 +75,10 @@ fun runUpShots(trainings: List<TrainingWithExercises>, competitions: List<Compet
         val id = "c:${c.id}"
         val label = "${c.name}, ${shortDay(c.date)}"
         val notes = AttemptNotes.decode(c.attemptNotesJson)
-        fun part(json: String?, key: (Int) -> String) = RunUp.decode(json).mapIndexedNotNull { i, a ->
-            a.boardFeet?.let { RunUpShot(c.date, it, true, id, label, AttemptRef(true, c.id, key(i)), notes[key(i)]) }
+        fun part(json: String?, day: Long, key: (Int) -> String) = RunUp.decode(json).mapIndexedNotNull { i, a ->
+            a.boardFeet?.let { RunUpShot(day, it, true, id, label, AttemptRef(true, c.id, key(i)), notes[key(i)]) }
         }
-        part(c.qualificationRunUpJson, AttemptNotes::qualificationKey) + part(c.runUpJson, AttemptNotes::finalKey)
+        part(c.qualificationRunUpJson, c.qualificationDate ?: c.date, AttemptNotes::qualificationKey) + part(c.runUpJson, c.finalDate ?: c.date, AttemptNotes::finalKey)
     }).sortedBy { it.date }
 
 object RunUpTarget {

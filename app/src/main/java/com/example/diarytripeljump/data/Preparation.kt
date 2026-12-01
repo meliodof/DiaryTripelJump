@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
  */
 
 /** Прошедший старт с результатом: лучшая попытка финала и квалификации. */
-data class StartWithResult(val competition: Competition, val result: Double)
+data class StartWithResult(val competition: Competition, val result: Double, val resultDate: Long = competition.date)
 
 /** Показатель в период подготовки: значение в начале и в конце периода и лучшее за период. */
 data class PrepMetric(
@@ -87,12 +87,10 @@ object PrepAnalysis {
     /** Прошедшие старты с результатом, свежие первыми. */
     fun starts(competitions: List<Competition>, now: Long): List<StartWithResult> =
         competitions
-            .filter { it.status != CompetitionStatus.SKIPPED && it.status != CompetitionStatus.CANCELLED && startOfDay(it.date) <= startOfDay(now) }
             .mapNotNull { c ->
-                (ChartData.attemptsOf(c.attemptsJson) + ChartData.attemptsOf(c.qualificationAttemptsJson)).maxOrNull()
-                    ?.let { StartWithResult(c, it) }
+                c.datedAttempts(startOfDay(now)).maxByOrNull { it.value }?.let { StartWithResult(c, it.value, it.date) }
             }
-            .sortedByDescending { it.competition.date }
+            .sortedByDescending { it.resultDate }
 
     /**
      * Подготовка к старту [start] за [weeks] недель до него. [series] — показатели дневника (как на графиках);
@@ -105,7 +103,7 @@ object PrepAnalysis {
         competitions: List<Competition>,
         series: List<AnalyticsSeries>
     ): Preparation {
-        val to = startOfDay(start.competition.date)
+        val to = startOfDay(start.resultDate)
         val from = to - weeks * 7 * DAY
         val part = ((to - from) / 3).coerceAtLeast(7 * DAY)
         val inPeriod = trainings.filter { it.training.date in from until to }

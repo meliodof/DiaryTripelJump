@@ -99,6 +99,9 @@ interface JumpAttemptDao {
 
 @Dao
 interface TrainingSessionDao {
+    @Query("UPDATE training_sessions SET completed = :completed, isSkipped = :skipped, skipReason = CASE WHEN :skipped THEN skipReason ELSE NULL END WHERE id = :id")
+    suspend fun mark(id: Long, completed: Boolean?, skipped: Boolean)
+
     @Transaction
     @Query("SELECT * FROM training_sessions ORDER BY date DESC")
     fun getAllTrainingsWithExercises(): Flow<List<TrainingWithExercises>>

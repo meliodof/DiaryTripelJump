@@ -81,12 +81,11 @@ object SportRanks {
         var bestSoFar: Int? = null
         val result = HashMap<Long, RankMark>()
         competitions
-            .filter { it.status != CompetitionStatus.SKIPPED && it.status != CompetitionStatus.CANCELLED && startOfDay(it.date) <= today }
-            .sortedBy { it.date }
-            .forEach { c ->
-                val best = (ChartData.attemptsOf(c.attemptsJson) + ChartData.attemptsOf(c.qualificationAttemptsJson)).maxOrNull()
-                    ?: return@forEach
-                val rank = reached(best, gender, birthDate, c.date) ?: return@forEach
+            .mapNotNull { c -> c.datedAttempts(today).maxByOrNull { it.value }?.let { c to it } }
+            .sortedBy { it.second.date }
+            .forEach { (c, attempt) ->
+                val best = attempt.value
+                val rank = reached(best, gender, birthDate, attempt.date) ?: return@forEach
                 val index = all.indexOf(rank)
                 val first = bestSoFar == null || index < bestSoFar!!
                 if (first) bestSoFar = index

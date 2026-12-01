@@ -405,7 +405,7 @@ class SeedDatabase(private val repository: TripleJumpRepository) {
                 val sessionId = repository.insertTrainingSession(
                     TrainingSession(
                         date = date, trainingType = type, intensity = 6 + rnd.nextInt(4),
-                        durationMinutes = duration, notes = notes[idx] ?: "", isSkipped = false
+                        durationMinutes = duration, notes = notes[idx] ?: "", isSkipped = false, completed = true
                     )
                 )
 

@@ -45,7 +45,8 @@ data class StartResultUi(
     val best: Double,
     val placement: String?,
     val attemptsText: String?,
-    val isPersonalBest: Boolean
+    val isPersonalBest: Boolean,
+    val resultDate: Long = competition.date
 )
 
 /** Квалификация старта: попытки, разбег в них и вышел ли спортсмен в финал. */
@@ -75,16 +76,6 @@ data class NewRecordInput(
     /** Когда установлен рекорд. */
     val date: Long = System.currentTimeMillis()
 )
-
-private val NumberRegex = Regex("\\d+(?:[.,]\\d+)?")
-
-/** Лучшая попытка из строки вида «15.12, 15.31, X, 15.40». */
-private fun bestOfAttempts(text: String?): Double? =
-    text?.let { NumberRegex.findAll(it).mapNotNull { m -> m.value.replace(',', '.').toDoubleOrNull() }.maxOrNull() }
-
-/** Лучшая попытка старта с учётом квалификации: норма может быть выполнена и там. */
-private fun bestOfCompetition(c: Competition): Double? =
-    listOfNotNull(bestOfAttempts(c.attemptsJson), bestOfAttempts(c.qualificationAttemptsJson)).maxOrNull()
 
 /** Комплекс вместе с развёрнутым списком упражнений (в порядке выполнения). */
 data class ComplexUi(
@@ -161,9 +152,8 @@ class DiaryViewModel(
     private val allRecords: StateFlow<List<RecordSummary>> =
         combine(rawTripleJumpResults, allExerciseResults, recordOverrides, allCompetitions, athleteProfile) { tj, ex, ov, comps, profile ->
             val today = startOfDay(System.currentTimeMillis())
-            val starts = comps
-                .filter { it.status != CompetitionStatus.SKIPPED && it.status != CompetitionStatus.CANCELLED && startOfDay(it.date) <= today }
-                .mapNotNull { c -> bestOfCompetition(c)?.let { it to c.date } }
+            val starts = comps.flatMap { it.datedAttempts(today) }
+                .map { it.value to it.date }.distinct()
             // рекорд из профиля — официальный старт, часто показанный до начала дневника: он тоже рекорд
             RecordsEngine.build(tj, ex, ov, starts, profile?.customPbMeters?.let { it to profile?.customPbDate })
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, AppSharing, emptyList())
@@ -229,8 +219,7 @@ class DiaryViewModel(
     val autoRank: StateFlow<AutoRank?> = combine(athleteProfile, allCompetitions, rawTripleJumpResults) { profile, comps, results ->
         val today = startOfDay(System.currentTimeMillis())
         val samples = buildList<Pair<Double, Long>> {
-            comps.filter { it.status != CompetitionStatus.SKIPPED && it.status != CompetitionStatus.CANCELLED && startOfDay(it.date) <= today }
-                .forEach { c -> bestOfCompetition(c)?.let { add(it to c.date) } }
+            comps.flatMap { it.datedAttempts(today) }.forEach { add(it.value to it.date) }
             results.filter {
                 it.isCompetition && !it.isAntiRecord && it.resultUnit == ResultUnit.M && !it.isSingleLeg &&
                     it.eventName.contains("тройной", ignoreCase = true)
@@ -272,13 +261,16 @@ class DiaryViewModel(
             val today = startOfDay(System.currentTimeMillis())
             val rows = comps
                 .filter { it.status != CompetitionStatus.SKIPPED && it.status != CompetitionStatus.CANCELLED }
-                .filter { startOfDay(it.date) <= today }
+                .filter { TripleJump.isClassicCompetitionEvent(it.eventType) }
                 .mapNotNull { c ->
-                    val linked = results.filter { it.competitionId == c.id && !it.isAntiRecord && it.result > 0 }
-                    val best = linked.maxOfOrNull { it.result } ?: bestOfCompetition(c) ?: return@mapNotNull null
-                    StartResultUi(c, best, c.placement, c.attemptsJson, false)
+                    val attempts = c.datedAttempts(today).map { it.value to it.date }
+                    val linked = results.filter { it.competitionId == c.id && it.isCompetition && !it.isAntiRecord &&
+                        it.resultUnit == ResultUnit.M && TripleJump.isClassicCompetitionEvent(it.eventName) &&
+                        it.result > 0 && startOfDay(it.date) <= today }.map { it.result to it.date }
+                    val best = (attempts + linked).maxByOrNull { it.first } ?: return@mapNotNull null
+                    StartResultUi(c, best.first, c.placement, c.attemptsJson, false, best.second)
                 }
-                .sortedByDescending { it.competition.date }
+                .sortedByDescending { it.resultDate }
             // старт ниже рекорда из профиля (показанного до дневника) — не личный рекорд
             val overall = (rows.map { it.best } + listOfNotNull(profile?.customPbMeters?.takeIf { it > 0 })).maxOrNull()
             rows.map { it.copy(isPersonalBest = overall != null && it.best >= overall) }
@@ -318,10 +310,11 @@ class DiaryViewModel(
         combine(allExerciseResults, rawTripleJumpResults, allCompetitions, bodyMeasurements, runUpHistory) { exercises, manual, comps, body, runUp ->
             val today = startOfDay(System.currentTimeMillis())
             // все попытки прошедших стартов, включая квалификацию
-            val starts = comps
-                .filter { it.status != CompetitionStatus.SKIPPED && it.status != CompetitionStatus.CANCELLED && startOfDay(it.date) <= today }
-                .map { c -> SeriesSample(c.date, ChartData.attemptsOf(c.attemptsJson) + ChartData.attemptsOf(c.qualificationAttemptsJson)) }
-                .filter { it.values.isNotEmpty() }
+            val starts = comps.flatMap { c ->
+                c.datedAttempts(today).groupBy { it.date }.map { (date, attempts) ->
+                    SeriesSample(date, attempts.map { it.value })
+                }
+            }
             ChartData.buildSeries(exercises, manual, starts, body, runUp)
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, AppSharing, emptyList())
 
@@ -896,6 +889,10 @@ class DiaryViewModel(
     }
 
     // --- CRUD: Training Sessions ---
+    fun markTraining(id: Long, completed: Boolean?, skipped: Boolean) {
+        viewModelScope.launch { repository.markTraining(id, completed, skipped) }
+    }
+
     fun addTrainingSession(
         date: Long,
         trainingType: TrainingType,
@@ -907,7 +904,8 @@ class DiaryViewModel(
         hopPhase: Double? = null,
         stepPhase: Double? = null,
         jumpPhase: Double? = null,
-        runUpSpeed: Double? = null
+        runUpSpeed: Double? = null,
+        completed: Boolean? = false
     ) {
         viewModelScope.launch {
             // Тренировка и её упражнения сохраняются целиком или не сохраняются вовсе
@@ -919,6 +917,7 @@ class DiaryViewModel(
                         intensity = intensity,
                         durationMinutes = durationMinutes,
                         notes = notes.trim(),
+                        completed = completed,
                         isSkipped = false
                     )
                 )
@@ -954,15 +953,16 @@ class DiaryViewModel(
         /** Заметка к тренировке; null — не менять. */
         notes: String? = null,
         /** Длительность от начала до окончания; null — время окончания не указано. */
-        durationMinutes: Int? = null
+        durationMinutes: Int? = null,
+        completed: Boolean?
     ) {
         viewModelScope.launch {
             repository.inTransaction {
                 // [date] — дата и время начала из окна тренировки
                 repository.getAllTrainingsWithExercises().first().find { it.training.id == sessionId }?.training?.let { s ->
                     val newNotes = notes?.trim() ?: s.notes
-                    if (date != s.date || newNotes != s.notes || durationMinutes != s.durationMinutes) {
-                        repository.updateTrainingSession(s.copy(date = date, notes = newNotes, durationMinutes = durationMinutes))
+                    if (date != s.date || newNotes != s.notes || durationMinutes != s.durationMinutes || completed != s.completed) {
+                        repository.updateTrainingSession(s.copy(date = date, notes = newNotes, durationMinutes = durationMinutes, completed = completed))
                     }
                 }
                 val oldResults = repository.getResultsForTraining(sessionId).first()
@@ -976,6 +976,34 @@ class DiaryViewModel(
      * Перенос всех записей дня (тренировок и пропусков) на другой день — например, перетаскиванием в календаре.
      * Время дня и результаты сохраняются, рекорды пересчитываются по новым датам.
      */
+    fun changeSessionDay(id: Long, day: Long, reason: String? = null) {
+        viewModelScope.launch {
+            repository.inTransaction {
+                val row = repository.getAllTrainingsWithExercises().first().firstOrNull { it.training.id == id }
+                    ?: return@inTransaction
+                val date = keepTimeOfDay(row.training.date, day)
+                repository.updateTrainingSession(row.training.copy(date = date,
+                    skipReason = reason ?: row.training.skipReason))
+                row.exerciseResults.forEach { repository.updateExerciseResult(it.copy(date = date)) }
+            }
+        }
+    }
+
+    fun moveSessionExercise(sessionId: Long, resultId: Long, delta: Int) {
+        viewModelScope.launch {
+            repository.inTransaction {
+                val ordered = repository.getResultsForTraining(sessionId).first().inSessionOrder().toMutableList()
+                val index = ordered.indexOfFirst { it.id == resultId }
+                if (index >= 0 && index + delta in ordered.indices) {
+                    ordered.add(index + delta, ordered.removeAt(index))
+                    ordered.forEachIndexed { position, result ->
+                        if (result.sessionPosition != position) repository.updateExerciseResult(result.copy(sessionPosition = position))
+                    }
+                }
+            }
+        }
+    }
+
     fun moveTrainingDay(fromDay: Long, toDay: Long) {
         val from = startOfDay(fromDay)
         val to = startOfDay(toDay)

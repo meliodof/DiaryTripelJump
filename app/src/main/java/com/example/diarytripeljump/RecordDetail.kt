@@ -1,6 +1,7 @@
 package com.example.diarytripeljump
 
 import com.example.diarytripeljump.ui.components.coachTarget
+import com.example.diarytripeljump.data.*
 import com.example.diarytripeljump.data.HelpTopic
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -105,7 +106,8 @@ fun RecordDetailScreen(
     goal: ExerciseGoal?,
     onDismiss: () -> Unit,
     onEdit: (() -> Unit)? = null,
-    onSetGoal: (() -> Unit)? = null
+    onSetGoal: (() -> Unit)? = null,
+    competitions: List<Competition> = emptyList()
 ) {
     val cs = MaterialTheme.colorScheme
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -139,7 +141,7 @@ fun RecordDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Box(modifier = Modifier.coachTarget("detail.hero")) { RecordHero(record, goal) }
-                    Box(modifier = Modifier.coachTarget("detail.chart")) { ChartCard(record, goal) }
+                    Box(modifier = Modifier.coachTarget("detail.chart")) { ChartCard(record, goal, competitions) }
                     if (!record.isAnti) Box(modifier = Modifier.coachTarget("detail.goal")) { GoalCard(record, goal, onSetGoal) }
                     FactsRow(record)
                     HistoryCard(record)
@@ -202,7 +204,7 @@ private fun HeroStat(label: String, value: String, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun ChartCard(record: RecordSummary, goal: ExerciseGoal?) {
+private fun ChartCard(record: RecordSummary, goal: ExerciseGoal?, competitions: List<Competition>) {
     val cs = MaterialTheme.colorScheme
     var range by remember { mutableStateOf(ChartRange.ALL) }
     val points = remember(record.points, range) { RecordInsights.inRange(record.points, range).sortedBy { it.date } }
@@ -246,6 +248,26 @@ private fun ChartCard(record: RecordSummary, goal: ExerciseGoal?) {
                     picked = picked,
                     onPick = { picked = it }
                 )
+            }
+            if (shown != null && shown.isCompetition && RecordInsights.isMainJump(record)) {
+                val attempts = remember(shown, competitions) {
+                    competitions.flatMap { competition ->
+                        competition.datedAttempts(startOfDay(shown.date)).filter {
+                            startOfDay(it.date) == startOfDay(shown.date) && kotlin.math.abs(it.value - shown.value) < 0.00001
+                        }.map { competition to it }
+                    }
+                }
+                var showAttempts by remember(shown) { mutableStateOf(false) }
+                if (attempts.isNotEmpty()) TextButton(onClick = { showAttempts = !showAttempts }) {
+                    Text(if (showAttempts) "Скрыть попытки" else "Показать попытки этого результата")
+                }
+                if (showAttempts) attempts.forEach { (competition, attempt) ->
+                    val stage = if (attempt.qualification) "Квалификация" else "Финал"
+                    val runUp = RunUp.decode(if (attempt.qualification) competition.qualificationRunUpJson else competition.runUpJson)
+                    Text(listOfNotNull(competition.name, "$stage · попытка ${attempt.index + 1}",
+                        runUp.getOrNull(attempt.index)?.takeUnless { it.isEmpty }?.let(RunUp::describe),
+                        AttemptNotes.decode(competition.attemptNotesJson)[attempt.key]).joinToString("\n"))
+                }
             }
             SegmentedControl(
                 options = ChartRange.entries.map { it.label },

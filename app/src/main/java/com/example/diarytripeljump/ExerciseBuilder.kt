@@ -100,7 +100,7 @@ private enum class BuilderBlock(val label: String, val hint: String, val icon: I
     SINGLE_LEG("Одна нога", "левая или правая", Icons.AutoMirrored.Filled.DirectionsWalk)
 }
 
-private val EXERCISE_CATEGORIES = listOf(
+internal val EXERCISE_CATEGORIES = listOf(
     "Беговое упражнение",
     "Упражнение на технику тройного прыжка",
     "Силовое упражнение",
@@ -121,7 +121,8 @@ fun ExerciseEditorDialog(
     onDismiss: () -> Unit,
     onConfirm: (ExerciseConfig) -> Unit,
     /** Параметры выполнения из тренировки — открыть конструктор для правки упражнения прямо в тренировке. */
-    initialConfig: ExerciseConfig? = null
+    initialConfig: ExerciseConfig? = null,
+    initialCategory: String? = null
 ) {
     val cs = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
@@ -138,7 +139,7 @@ fun ExerciseEditorDialog(
     val startSplit = remember { splitName(start?.name.orEmpty(), start?.titleLayout) }
     var name by remember { mutableStateOf(startSplit.first) }
     var nameAfter by remember { mutableStateOf(startSplit.second) }
-    var category by remember { mutableStateOf(start?.category ?: "Силовое упражнение") }
+    var category by remember { mutableStateOf(start?.category ?: initialCategory ?: "Силовое упражнение") }
     var unit by remember { mutableStateOf(start?.unit ?: ResultUnit.KG) }
     // пока единицу не выбрали вручную, она подсказывается по названию (бег — секунды, присед — кг…)
     var unitTouched by remember { mutableStateOf(start != null) }

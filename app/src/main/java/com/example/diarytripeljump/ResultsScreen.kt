@@ -318,6 +318,7 @@ fun ResultsScreen(
     val historyRecord = historyKey?.let { key -> records.find { it.key == key } }
     if (historyRecord != null) {
         RecordDetailScreen(
+                competitions = viewModel.allCompetitions.collectAsState().value,
             record = historyRecord,
             goal = goalByKey[historyRecord.key],
             onDismiss = { historyKey = null },
@@ -650,6 +651,7 @@ fun AddRecordDialog(
     // упражнение выбирается и меняется так же, как в тренировке
     var config by remember { mutableStateOf(initial?.toConfig() ?: defaultRecordConfig()) }
     var resultValueText by remember { mutableStateOf(initial?.let { recordValueText(it.result, it.unit) } ?: "") }
+    var pickerKind by remember { mutableStateOf(0) }
     var showCreateExercise by remember { mutableStateOf(false) }
     var editingConfig by remember { mutableStateOf(false) }
     var editingExercise by remember { mutableStateOf<Exercise?>(null) }
@@ -859,6 +861,8 @@ fun AddRecordDialog(
         ) {
             CatalogExercisePicker(
                 exercises = selectableExercises,
+                initialFilter = pickerKind,
+                onCategoryChange = { pickerKind = it },
                 isSelected = { it.variantKey() == config.variantKey() },
                 onToggle = {
                     config = it.toConfig()
@@ -881,6 +885,7 @@ fun AddRecordDialog(
 
     if (showCreateExercise) {
         ExerciseEditorDialog(
+            initialCategory = EXERCISE_CATEGORIES.getOrNull(pickerKind - 1),
             initial = null,
             inventoryItems = inventoryItems,
             inventoryActions = inventoryActions,

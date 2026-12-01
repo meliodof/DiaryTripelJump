@@ -133,7 +133,7 @@ fun DiaryScreen(
     val jumpSplit = remember(records) { RecordInsights.mainJumpSplit(records) }
     val competitionPoints = remember(jumpSplit, startResults) {
         // старты уже входят в стартовый рекорд: один и тот же старт не рисуется дважды
-        (startResults.map { RecordPoint(it.competition.date, it.best, true) } + jumpSplit.first?.points.orEmpty())
+        (startResults.map { RecordPoint(it.resultDate, it.best, true) } + jumpSplit.first?.points.orEmpty())
             .distinctBy { it.date to it.value }.sortedBy { it.date }
     }
     val todayStart = com.example.diarytripeljump.ui.components.rememberTodayStart()
@@ -342,6 +342,7 @@ fun DiaryScreen(
     detailKey?.let { key ->
         records.find { it.key == key }?.let { record ->
             RecordDetailScreen(
+                competitions = competitions,
                 record = record,
                 goal = goals.firstOrNull { it.recordKey == key },
                 onDismiss = { detailKey = null },
@@ -780,8 +781,8 @@ private fun SeasonStatsRow(
 private fun StartResultRow(row: StartResultUi, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val extra = MaterialTheme.extraColors
-    val dateText = remember(row.competition.date) {
-        SimpleDateFormat("d MMM yyyy", Locale("ru")).format(Date(row.competition.date))
+    val dateText = remember(row.resultDate) {
+        SimpleDateFormat("d MMM yyyy", Locale("ru")).format(Date(row.resultDate))
     }
     Surface(onClick = onClick, color = Color.Transparent) {
         Row(

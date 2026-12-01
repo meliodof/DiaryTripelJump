@@ -138,7 +138,8 @@ data class TrainingSession(
     val durationMinutes: Int? = null,
     val notes: String? = null,
     val isSkipped: Boolean = false,
-    val skipReason: String? = null
+    val skipReason: String? = null,
+    val completed: Boolean? = null
 )
 
 enum class TrainingType {
@@ -227,8 +228,11 @@ data class ExerciseResult(
     // Подход измеряется временем: в reps и repsPerSetJson тогда секунды, а результат один на подход
     val isTimed: Boolean = false,
     // Комментарии к отдельным подходам (попыткам), формат [AttemptNotes]
-    val attemptNotesJson: String? = null
+    val attemptNotesJson: String? = null,
+    val sessionPosition: Int? = null
 )
+
+fun List<ExerciseResult>.inSessionOrder() = sortedWith(compareBy<ExerciseResult> { it.sessionPosition ?: Int.MAX_VALUE }.thenBy { it.id })
 
 /** Цель по результату. Ключ совпадает с ключом рекорда ([RecordSummary.key]), поэтому прогресс считается автоматически. */
 @Entity(tableName = "exercise_goals")

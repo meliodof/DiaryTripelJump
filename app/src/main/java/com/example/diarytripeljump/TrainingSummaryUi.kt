@@ -38,6 +38,20 @@ fun TrainingSummaryDialog(rows: List<TrainingWithExercises>, onDismiss: () -> Un
     }.timeInMillis - 1 else Long.MAX_VALUE
     val now = System.currentTimeMillis()
     val summary = remember(rows, from, end, today) { trainingSummary(rows, from, minOf(end, now)) }
+    val previous = remember(rows, from, end, today) {
+        if (from == Long.MIN_VALUE) null else {
+            val lastDay = startOfDay(minOf(end, now))
+            val current = Calendar.getInstance().apply { timeInMillis = lastDay }
+            val prior = Calendar.getInstance().apply { timeInMillis = from }
+            while (current.timeInMillis >= from) {
+                prior.add(Calendar.DAY_OF_YEAR, -1)
+                current.add(Calendar.DAY_OF_YEAR, -1)
+            }
+            trainingSummary(rows, prior.timeInMillis, from - 1)
+        }
+    }
+    var opened by remember(range, from, end, query) { mutableStateOf<ExerciseFrequency?>(null) }
+    var sessionId by remember { mutableStateOf<Long?>(null) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.padding(16.dp)) {
@@ -62,6 +76,8 @@ fun TrainingSummaryDialog(rows: List<TrainingWithExercises>, onDismiss: () -> Un
                         AppCard {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("${summary.sessions} ${pluralRu(summary.sessions, "тренировка", "тренировки", "тренировок")}", style = MaterialTheme.typography.headlineSmall)
+                                Text("Выполнено: ${summary.sessions} · запланировано: ${summary.planned}")
+                                Text("Без отметки: ${summary.unmarked}")
                                 Text("Пропусков: ${summary.skipped}")
                                 Text("Дней с тренировками: ${summary.activeDays}")
                                 HorizontalDivider()
@@ -76,6 +92,16 @@ fun TrainingSummaryDialog(rows: List<TrainingWithExercises>, onDismiss: () -> Un
                             }
                         }
                     }
+                    previous?.let { prior ->
+                        item {
+                            AppCard { Column(Modifier.padding(16.dp)) {
+                                Text("Предыдущий период той же длины", style = MaterialTheme.typography.titleMedium)
+                                Text("Выполнено тренировок: ${prior.sessions} → ${summary.sessions}")
+                                Text("Дней с тренировками: ${prior.activeDays} → ${summary.activeDays}")
+                                Text("Записей упражнений: ${prior.exercises} → ${summary.exercises}")
+                            } }
+                        }
+                    }
                     item {
                         Text("Частота упражнений", style = MaterialTheme.typography.titleMedium)
                         Text("Чаще всего выполняемые упражнения — в начале списка.", style = MaterialTheme.typography.bodySmall)
@@ -84,7 +110,7 @@ fun TrainingSummaryDialog(rows: List<TrainingWithExercises>, onDismiss: () -> Un
                     val shown = summary.frequencies.filter { it.title.contains(query.trim(), ignoreCase = true) }
                     if (shown.isEmpty()) item { Text(if (summary.sessions == 0) "За этот период тренировок нет" else "Упражнения не найдены") }
                     items(shown) { exercise ->
-                        AppCard {
+                        AppCard(onClick = { opened = exercise }) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(exercise.title, style = MaterialTheme.typography.titleMedium)
                                 Text("Записей: ${exercise.entries} · тренировок: ${exercise.sessions}")
@@ -95,6 +121,19 @@ fun TrainingSummaryDialog(rows: List<TrainingWithExercises>, onDismiss: () -> Un
                 }
             }
         }
+    }
+    opened?.let { exercise ->
+        AlertDialog(onDismissRequest = { opened = null }, title = { Text(exercise.title) },
+            text = { LazyColumn { items(exercise.dates) { (id, date) ->
+                TextButton(onClick = { sessionId = id }) { Text(java.text.SimpleDateFormat("d MMMM yyyy · HH:mm", Locale("ru")).format(java.util.Date(date))) }
+            } } }, confirmButton = { TextButton(onClick = { opened = null }) { Text("Закрыть") } })
+    }
+    rows.firstOrNull { it.training.id == sessionId }?.let { row ->
+        AlertDialog(onDismissRequest = { sessionId = null }, title = { Text("Тренировка") },
+            text = { LazyColumn { items(row.exerciseResults.inSessionOrder()) { e ->
+                Text(RecordsEngine.exerciseTitle(e.exerciseName, e.isSingleLeg, e.legSide, e.inSpikes,
+                    e.inventoryName, e.inventoryUnit, e.inventoryValue, e.resultUnit, e.titleLayout), Modifier.padding(vertical = 6.dp))
+            } } }, confirmButton = { TextButton(onClick = { sessionId = null }) { Text("Назад") } })
     }
     picking?.let { target ->
         AppDatePickerDialog(
