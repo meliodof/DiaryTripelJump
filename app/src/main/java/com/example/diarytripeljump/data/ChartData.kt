@@ -11,7 +11,8 @@ enum class SeriesGroup(val label: String) {
     START("Старты"),
     EXERCISE("Упражнения"),
     BODY("Вес и рост"),
-    RUN_UP("Разбег")
+    RUN_UP("Разбег"),
+    TRAINING("Тренировки")
 }
 
 /** Результаты одной тренировки или старта: все попытки этого дня. */

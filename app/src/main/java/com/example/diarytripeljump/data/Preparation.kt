@@ -109,7 +109,7 @@ object PrepAnalysis {
         val inPeriod = trainings.filter { it.training.date in from until to }
         val done = inPeriod.filter { !it.training.isSkipped }
         val shots = runUpShots(trainings, competitions).filter { it.date in from until to }
-        val metrics = series.filter { it.group != SeriesGroup.START }.mapNotNull { s ->
+        val metrics = series.filter { it.group != SeriesGroup.START && it.group != SeriesGroup.TRAINING }.mapNotNull { s ->
             val samples = s.samples.filter { it.date in from until to && it.values.isNotEmpty() }
             fun best(list: List<SeriesSample>) = list.flatMap { it.values }.let { v -> if (v.isEmpty()) null else if (s.lowerIsBetter) v.min() else v.max() }
             val first = best(samples.filter { it.date < from + part }) ?: return@mapNotNull null

@@ -1645,6 +1645,7 @@ fun TrainingSessionCard(
                 ) {
                     HorizontalDivider(color = cs.outlineVariant)
 
+                    ExerciseColorLegend(editor = false)
                     if (isExpanded && exerciseCount > 1) {
                         TextButton(onClick = { reordering = !reordering }) {
                             Text(if (reordering) "Готово" else "Изменить порядок")
@@ -1977,6 +1978,7 @@ fun AddTrainingDialog(
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    ExerciseColorLegend(editor = true)
                     if (allowExerciseReorder && addedExerciseInputs.size > 1) {
                         Text(
                             text = "Удерживайте название упражнения и перетащите его, чтобы изменить порядок.",
@@ -3827,5 +3829,30 @@ private fun ExerciseNumber(number: Int, color: Color) {
     Surface(shape = CircleShape, color = color.copy(alpha = 0.22f)) {
         Text(number.toString(), modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+
+@Composable
+private fun ExerciseColorLegend(editor: Boolean) {
+    var expanded by remember { mutableStateOf(false) }
+    val colors = listOf("Беговые", "Техника тройного прыжка", "Силовые", "Прыжковые", "ОФП", "Без стандартного вида")
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(if (expanded) "Скрыть легенду" else "Цвета и кнопки упражнений")
+    }
+    if (expanded) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Цвет рамки и номера обозначает вид упражнения.", style = MaterialTheme.typography.bodySmall)
+            colors.forEach { name ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(14.dp).clip(CircleShape).background(exerciseCategoryColor(name, MaterialTheme.colorScheme.primary)))
+                    Text(name, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Text(if (editor)
+                "Значок раскрытия показывает или скрывает параметры. Двойная стрелка открывает кнопки ↑ и ↓. Можно также удержать название и перетащить карточку."
+            else "Нажмите заголовок тренировки, чтобы раскрыть список. «Изменить порядок» показывает стрелки ↑ и ↓. Номер обновляется после перемещения.",
+                style = MaterialTheme.typography.bodySmall)
+        }
     }
 }

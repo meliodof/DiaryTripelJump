@@ -68,7 +68,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ShowChart
-import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
@@ -192,8 +191,6 @@ fun AnalyticsScreen(
     val athleteProfile by viewModel.athleteProfile.collectAsState()
     val trainings by viewModel.allTrainingsWithExercises.collectAsState()
     val competitions by viewModel.allCompetitions.collectAsState()
-    var showTrainingSummary by rememberSaveable { mutableStateOf(false) }
-    if (showTrainingSummary) TrainingSummaryDialog(trainings) { showTrainingSummary = false }
     val now = remember { System.currentTimeMillis() }
     // кратко о разбеге на карточке раздела: последняя тренировка с отметками
     val lastRunUp = remember(trainings, competitions) { RunUpTarget.build(runUpShots(trainings, competitions), RunUpScope.Last, now) }
@@ -210,21 +207,6 @@ fun AnalyticsScreen(
             contentPadding = screenContentPadding(inner),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(key = "training_summary") {
-                AppCard(onClick = { showTrainingSummary = true }) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        IconBadge(icon = Icons.Default.BarChart, tint = cs.primary, size = 48.dp, iconSize = 26.dp)
-                        Column(Modifier.weight(1f)) {
-                            Text("Сводка тренировок", style = MaterialTheme.typography.titleMedium)
-                            Text("Частота упражнений, подходы и время за период", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
             item(key = "visualization") {
                 AppCard(modifier = Modifier.coachTarget("analytics.visualization"), onClick = onOpenVisualization) {
                     Row(
@@ -474,12 +456,13 @@ private fun ChartCard(
         chosen.mapIndexedNotNull { index, style ->
             if (!style.visible) return@mapIndexedNotNull null
             val series = byId.getValue(style.id)
-            val points = RecordInsights.inRange(ChartData.aggregate(series.samples, chart.aggregation, series.lowerIsBetter), range, now)
+            val aggregation = if (series.group == SeriesGroup.TRAINING) Aggregation.SESSION_BEST else chart.aggregation
+            val points = RecordInsights.inRange(ChartData.aggregate(series.samples, aggregation, series.lowerIsBetter), range, now)
             Plot(series, style, ChartData.transform(points, chart.mode, chart.smoothing), colorOf(style, index, theme))
                 .takeIf { it.points.isNotEmpty() }
         }
     }
-    val unitOverride = if (chart.aggregation == Aggregation.WEEK_COUNT) "попыток" else null
+    val unitOverride = if (chart.aggregation == Aggregation.WEEK_COUNT && plots.none { it.series.group == SeriesGroup.TRAINING }) "попыток" else null
     // на весь экран: состояние переживает поворот экрана
     var fullscreen by rememberSaveable(chart.id) { mutableStateOf(false) }
     val draw: @Composable (Dp) -> Unit = { height ->

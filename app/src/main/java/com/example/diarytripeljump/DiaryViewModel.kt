@@ -316,6 +316,8 @@ class DiaryViewModel(
                 }
             }
             ChartData.buildSeries(exercises, manual, starts, body, runUp)
+        }.combine(allTrainingsWithExercises) { existing, trainings ->
+            existing + trainingChartSeries(trainings, System.currentTimeMillis())
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, AppSharing, emptyList())
 
     /**
