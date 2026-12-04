@@ -158,6 +158,24 @@ class DiaryViewModel(
             RecordsEngine.build(tj, ex, ov, starts, profile?.customPbMeters?.let { it to profile?.customPbDate })
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, AppSharing, emptyList())
 
+    private var knownBest: Map<String, Double>? = null
+
+    fun detectPersonalBest(records: List<RecordSummary>): RecordSummary? {
+        if (records.isEmpty()) return null
+        val previous = knownBest
+        val improved = RecordInsights.newRecord(previous, records)
+        knownBest = previous.orEmpty() + records.associate { record ->
+            val old = previous?.get(record.key)
+            val best = when {
+                old == null -> record.best
+                record.lowerIsBetter -> minOf(old, record.best)
+                else -> maxOf(old, record.best)
+            }
+            record.key to best
+        }
+        return improved
+    }
+
     private val _hiddenRecords = MutableStateFlow(preferences.hiddenRecords)
 
     /** Рекорды без удалённых; удалённый появится снова, если его улучшить. */

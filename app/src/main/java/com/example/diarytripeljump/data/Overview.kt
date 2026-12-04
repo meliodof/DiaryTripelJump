@@ -153,11 +153,12 @@ data class WidgetSnapshot(
         fun of(records: List<RecordSummary>, competitions: List<Competition>, now: Long): WidgetSnapshot {
             val today = startOfDay(now)
             val next = competitions
-                .filter { startOfDay(it.date) >= today && it.status != CompetitionStatus.SKIPPED && it.status != CompetitionStatus.CANCELLED && it.status != CompetitionStatus.COMPLETED }
-                .minByOrNull { it.date }
+                .filter { it.phase(today) != CompetitionPhase.PAST }
+                .mapNotNull { start -> start.performanceDates().firstOrNull { it >= today }?.let { start to it } }
+                .minByOrNull { it.second }
             val best = RecordInsights.mainJumpSplit(records).first
             val last = PrepAnalysis.starts(competitions, now).firstOrNull()
-            return WidgetSnapshot(next?.name, next?.date, last?.let { formatRecordValue(it.result, ResultUnit.M) }, best?.let { formatRecordValue(it.best, it.unit) })
+            return WidgetSnapshot(next?.first?.name, next?.second, last?.let { formatRecordValue(it.result, ResultUnit.M) }, best?.let { formatRecordValue(it.best, it.unit) })
         }
     }
 }

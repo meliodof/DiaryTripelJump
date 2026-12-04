@@ -97,6 +97,7 @@ object Routes {
     const val PROFILE = "profile"
     const val SETTINGS = "settings"
     const val ANALYTICS = "analytics"
+    const val PERIOD_TOTALS = "analytics/period-totals"
     const val VISUALIZATION = "analytics/visualization"
     const val PREPARATION = "analytics/preparation"
     const val ASSISTANT = "analytics/assistant"
@@ -154,13 +155,9 @@ fun MainScreen(
 
     // Новый рекорд празднуется один раз; первое обновление только запоминает текущие значения
     val records by viewModel.records.collectAsState()
-    var knownBest by remember(viewModel) { mutableStateOf<Map<String, Double>?>(null) }
-    var celebrated by remember { mutableStateOf<RecordSummary?>(null) }
-    LaunchedEffect(records) {
-        if (records.isNotEmpty()) {
-            RecordInsights.newRecord(knownBest, records)?.let { celebrated = it }
-            knownBest = records.associate { it.key to it.best }
-        }
+    var celebrated by remember(viewModel) { mutableStateOf<RecordSummary?>(null) }
+    LaunchedEffect(viewModel, records) {
+        viewModel.detectPersonalBest(records)?.let { celebrated = it }
     }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -284,11 +281,15 @@ fun MainScreen(
                         AnalyticsScreen(
                             viewModel = viewModel,
                             onOpenProfile = onOpenProfile,
+                            onOpenPeriodTotals = { navController.navigate(Routes.PERIOD_TOTALS) { launchSingleTop = true } },
                             onOpenVisualization = { navController.navigate(Routes.VISUALIZATION) { launchSingleTop = true } },
                             onOpenPreparation = { navController.navigate(Routes.PREPARATION) { launchSingleTop = true } },
                             onOpenAssistant = { navController.navigate(Routes.ASSISTANT) { launchSingleTop = true } },
                             onOpenRunUp = { navController.navigate(Routes.RUNUP) { launchSingleTop = true } }
                         )
+                    }
+                    composable(Routes.PERIOD_TOTALS) {
+                        PeriodTotalsScreen(viewModel, onBack = { navController.popBackStack() })
                     }
                     composable(
                         route = Routes.RUNUP,

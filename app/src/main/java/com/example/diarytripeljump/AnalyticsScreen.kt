@@ -57,6 +57,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -114,6 +115,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.diarytripeljump.data.datedAttempts
 import com.example.diarytripeljump.data.Aggregation
 import com.example.diarytripeljump.data.AnalyticsSeries
 import com.example.diarytripeljump.data.ChartConfig
@@ -183,6 +185,7 @@ fun AnalyticsScreen(
     viewModel: DiaryViewModel,
     onOpenProfile: () -> Unit,
     onOpenVisualization: () -> Unit,
+    onOpenPeriodTotals: () -> Unit,
     onOpenPreparation: () -> Unit = {},
     onOpenAssistant: () -> Unit = {},
     onOpenRunUp: () -> Unit = {}
@@ -207,6 +210,18 @@ fun AnalyticsScreen(
             contentPadding = screenContentPadding(inner),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item(key = "period_totals") {
+                AppCard(onClick = onOpenPeriodTotals) {
+                    Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(Icons.Default.EmojiEvents, tint = cs.primary, size = 48.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text("Итоги периода", style = MaterialTheme.typography.titleMedium)
+                            Text("Текстовый отчёт за месяц или год", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
             item(key = "visualization") {
                 AppCard(modifier = Modifier.coachTarget("analytics.visualization"), onClick = onOpenVisualization) {
                     Row(
@@ -338,6 +353,13 @@ fun VisualizationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                     onSelect = { i -> update { copy(range = ChartRange.entries[i]) } }
                 )
             }
+            item {
+                OutlinedButton(onClick = { pickerFor = NEW_CHART }, modifier = Modifier.fillMaxWidth().coachTarget("viz.add")) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Добавить график")
+                }
+            }
             items(config.charts, key = { "chart:" + it.id }) { chart ->
                 ChartCard(
                     chart = chart,
@@ -350,13 +372,7 @@ fun VisualizationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                     onEditStyle = { editingStyle = chart.id to it }
                 )
             }
-            item {
-                OutlinedButton(onClick = { pickerFor = NEW_CHART }, modifier = Modifier.fillMaxWidth().coachTarget("viz.add")) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Добавить график")
-                }
-            }
+
         }
     }
 
@@ -464,6 +480,7 @@ private fun ChartCard(
     }
     val unitOverride = if (chart.aggregation == Aggregation.WEEK_COUNT && plots.none { it.series.group == SeriesGroup.TRAINING }) "попыток" else null
     // на весь экран: состояние переживает поворот экрана
+    var expanded by rememberSaveable(chart.id) { mutableStateOf(true) }
     var fullscreen by rememberSaveable(chart.id) { mutableStateOf(false) }
     val draw: @Composable (Dp) -> Unit = { height ->
         MultiSeriesChart(plots, chart.mode, chart.fromZero, chart.byOrder || chart.aggregation == Aggregation.EACH, unitOverride, chart.kind, height)
@@ -480,67 +497,72 @@ private fun ChartCard(
                         color = cs.onSurfaceVariant
                     )
                 }
-                if (plots.isNotEmpty()) {
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "Свернуть" else "Раскрыть")
+                }
+                if (expanded && plots.isNotEmpty()) {
                     IconButton(onClick = { fullscreen = true }, modifier = Modifier.coachTarget("viz.fullscreen")) {
                         Icon(Icons.Default.OpenInFull, contentDescription = "На весь экран", tint = cs.onSurfaceVariant)
                     }
                 }
                 IconButton(onClick = onSettings) { Icon(Icons.Default.Tune, contentDescription = "Настроить график", tint = cs.onSurfaceVariant) }
             }
-            // итог за период по первому показателю: последнее значение и изменение, зелёным — к лучшему
-            plots.firstOrNull()?.let { SummaryLine(it, unitOverride) }
-            Column(modifier = Modifier.padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                when {
-                    chosen.isEmpty() -> Text(
-                        "Добавьте показатель: упражнение, старты, вес или разбег",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = cs.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 24.dp)
-                    )
-                    plots.isEmpty() -> Text(
-                        "За этот период данных нет",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = cs.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 24.dp)
-                    )
-                    else -> draw(220.dp)
-                }
-                // при одном показателе название уже в заголовке, отдельная строка нужна только для нескольких
-                chosen.forEachIndexed { index, style ->
-                    val series = byId.getValue(style.id)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onEditStyle(style) }
-                            .padding(start = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(colorOf(style, index, theme)))
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            if (chosen.size > 1 || series.title != chart.title) {
-                                Text(series.title, style = MaterialTheme.typography.bodyMedium, color = cs.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (expanded) {
+                // итог за период по первому показателю: последнее значение и изменение, зелёным — к лучшему
+                plots.firstOrNull()?.let { SummaryLine(it, unitOverride) }
+                Column(modifier = Modifier.padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    when {
+                        chosen.isEmpty() -> Text(
+                            "Добавьте показатель: упражнение, старты, вес или разбег",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 24.dp)
+                        )
+                        plots.isEmpty() -> Text(
+                            "За этот период данных нет",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 24.dp)
+                        )
+                        else -> draw(220.dp)
+                    }
+                    // при одном показателе название уже в заголовке, отдельная строка нужна только для нескольких
+                    chosen.forEachIndexed { index, style ->
+                        val series = byId.getValue(style.id)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onEditStyle(style) }
+                                .padding(start = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(colorOf(style, index, theme)))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (chosen.size > 1 || series.title != chart.title) {
+                                    Text(series.title, style = MaterialTheme.typography.bodyMedium, color = cs.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                Text(
+                                    listOfNotNull(series.last?.let { "последний ${ChartData.formatTrim(it, ChartData.maxDecimals(series.unit))} ${series.unit}" }, "${series.attempts} попыток").joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant
+                                )
                             }
-                            Text(
-                                listOfNotNull(series.last?.let { "последний ${ChartData.formatTrim(it, ChartData.maxDecimals(series.unit))} ${series.unit}" }, "${series.attempts} попыток").joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant
-                            )
-                        }
-                        IconButton(onClick = { onToggle(style.id) }) {
-                            Icon(
-                                if (style.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                contentDescription = if (style.visible) "Скрыть" else "Показать",
-                                tint = cs.onSurfaceVariant
-                            )
+                            IconButton(onClick = { onToggle(style.id) }) {
+                                Icon(
+                                    if (style.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                    contentDescription = if (style.visible) "Скрыть" else "Показать",
+                                    tint = cs.onSurfaceVariant
+                                )
+                            }
                         }
                     }
-                }
-                TextButton(onClick = onAddSeries) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Показатель")
+                    TextButton(onClick = onAddSeries) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Показатель")
+                    }
                 }
             }
         }
@@ -1164,4 +1186,97 @@ private fun SeriesStyleDialog(
         confirmButton = { Button(onClick = { onSave(style) }) { Text("Готово") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )
+}
+
+
+@Composable
+fun PeriodTotalsScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
+    val trainings by viewModel.allTrainingsWithExercises.collectAsState()
+    val competitions by viewModel.allCompetitions.collectAsState()
+    val today = com.example.diarytripeljump.ui.components.rememberTodayStart()
+    var annual by rememberSaveable { mutableStateOf(false) }
+    val calendar = remember(today, annual) {
+        java.util.Calendar.getInstance().apply {
+            timeInMillis = today
+            set(if (annual) java.util.Calendar.DAY_OF_YEAR else java.util.Calendar.DAY_OF_MONTH, 1)
+        }
+    }
+    val from = calendar.timeInMillis
+    val now = System.currentTimeMillis()
+    val summary = remember(trainings, from, now) {
+        com.example.diarytripeljump.data.trainingSummary(trainings, from, now)
+    }
+    val starts = remember(competitions, from, today) {
+        competitions.mapNotNull { competition ->
+            competition.datedAttempts(today).filter { it.date >= from }.maxByOrNull { it.value }
+                ?.let { competition.name to it }
+        }
+    }
+    val best = starts.maxByOrNull { it.second.value }
+    val dateFormat = remember { SimpleDateFormat("d MMMM yyyy", Locale("ru")) }
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад") }
+            Text("Итоги периода", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            HelpIconButton(onClick = rememberHelp(HelpTopic.PERIOD_TOTALS), id = "period.help")
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                SegmentedControl(listOf("Этот месяц", "Этот год"), if (annual) 1 else 0, { annual = it == 1 })
+                Text("${dateFormat.format(Date(from))} — ${dateFormat.format(Date(today))}",
+                    modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+            }
+            item {
+                PeriodReportSection("Регулярность") {
+                    val completed = summary.sessions
+                    val days = summary.activeDays
+                    Text(if (completed == 0) "За этот период нет тренировок с отметкой о выполнении."
+                        else "Выполнено $completed ${pluralRu(completed, "занятие", "занятия", "занятий")} за $days ${pluralRu(days, "день", "дня", "дней")}.")
+                    Text("Пропусков: ${summary.skipped}. Запланировано в прошедшей части периода: ${summary.planned}. Без отметки: ${summary.unmarked}.")
+                }
+            }
+            item {
+                PeriodReportSection("Тренировочная нагрузка") {
+                    if (summary.sessions > 0) {
+                        Text("В выполненных тренировках записано упражнений: ${summary.exercises}, подходов: ${summary.sets}. Среднее число упражнений за занятие — ${ChartData.formatTrim(summary.averageExercises, 1)}.")
+                    }
+                    if (summary.durationCount == 0) Text("Длительность выполненных занятий пока не указана.")
+                    else Text("Записано ${summary.minutes} мин нагрузки. Средняя длительность — ${ChartData.formatTrim(summary.minutes.toDouble() / summary.durationCount, 1)} мин по ${summary.durationCount} из ${summary.sessions} занятий.")
+                }
+            }
+            item {
+                PeriodReportSection("Частые упражнения") {
+                    if (summary.frequencies.isEmpty()) Text("В выполненных тренировках пока нет записей об упражнениях.")
+                    else summary.frequencies.take(5).forEach { exercise ->
+                        Text("${exercise.title} — записей: ${exercise.entries}, тренировок: ${exercise.sessions}.")
+                    }
+                }
+            }
+            item {
+                PeriodReportSection("Выступления") {
+                    if (best == null) Text("За этот период в карточках стартов нет действительных попыток классического тройного прыжка.")
+                    else {
+                        val (name, attempt) = best
+                        val stage = if (attempt.qualification) "квалификация" else "финал или основной этап"
+                        Text("Соревнований с результатом: ${starts.size}. Лучший прыжок — ${ChartData.formatTrim(attempt.value, 2)} м.")
+                        Text("$name · $stage · ${dateFormat.format(Date(attempt.date))}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeriodReportSection(title: String, content: @Composable () -> Unit) {
+    AppCard {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            content()
+        }
+    }
 }

@@ -109,4 +109,11 @@ class OverviewTest {
         assertEquals(3, snap.daysLeft(now))
         assertNull(snap.daysLeft(now + 5 * day))
     }
+    @Test
+    fun widgetCountsToQualificationBeforeFinal() {
+        val competition = Competition(name = "Кубок", date = now + 3 * day,
+            periodStartDate = now + day, periodEndDate = now + 3 * day,
+            hasQualification = true, qualificationDate = now + day, finalDate = now + 3 * day)
+        assertEquals(1, WidgetSnapshot.of(emptyList(), listOf(competition), now).daysLeft(now))
+    }
 }

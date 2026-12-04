@@ -270,4 +270,12 @@ class SportRanksAndRunUpTest {
         assertEquals("Бросок ядра 5 кг", shown("Бросок ядра 5 кг", "Бросок"))
         assertEquals("Махи левая нога", shown("Махи · левая нога", "Махи"))
     }
+    @Test
+    fun cardResultsCombineEqualValuesAndKeepEmptySlots() {
+        val format = { value: Double -> "${value.toInt()} кг" }
+        assertEquals(listOf("Во всех подходах — 90 кг"),
+            SetResults.cardLines(List(9) { 90.0 }, listOf(3, 3, 3), format, timed = false))
+        assertEquals(listOf("Подход 1 — 90 кг · —", "Подход 2 — 100 кг"),
+            SetResults.cardLines(listOf(90.0, 0.0, 100.0, 100.0), listOf(2, 2), format, timed = false))
+    }
 }

@@ -84,6 +84,31 @@ object SetResults {
         }
     }
 
+    /** Компактные строки для карточки. Пустые значения сохраняют свой номер. */
+    fun cardLines(results: List<Double>, plan: List<Int>, format: (Double) -> String, timed: Boolean): List<String> {
+        fun valueText(value: Double) = if (value > 0) format(value) else "—"
+        if (results.none { it > 0 }) return emptyList()
+        val groups = when {
+            plan.isNotEmpty() && results.size == plan.size -> results.map { listOf(it) }
+            !timed -> split(results, plan)
+            else -> null
+        }
+        if (results.size > 1 && results.all { it == results.first() }) {
+            val prefix = when {
+                groups == null -> "Во всех записях"
+                groups.size == 1 -> "Во всех повторениях"
+                else -> "Во всех подходах"
+            }
+            return listOf("$prefix — ${format(results.first())}")
+        }
+        return groups?.mapIndexed { index, group ->
+            val text = if (group.all { it == group.first() }) valueText(group.first())
+                else group.joinToString(" · ", transform = ::valueText)
+            val prefix = if (timed) "${plan[index]} сек · " else ""
+            "Подход ${index + 1} — $prefix$text"
+        } ?: listOf("Результаты — " + results.joinToString(" · ", transform = ::valueText))
+    }
+
     /** Коротко для карточки: «3 × 5 по 100», «5 + 3: 100, 110», «3 × 100, 105 · 110». */
     fun summary(results: List<Double>, plan: List<Int>, format: (Double) -> String, timed: Boolean = false): String {
         if (timed) {

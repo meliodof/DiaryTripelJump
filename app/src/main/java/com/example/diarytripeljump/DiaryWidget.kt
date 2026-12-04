@@ -14,7 +14,7 @@ import com.example.diarytripeljump.ui.components.pluralRu
 /**
  * Виджет на рабочий стол: дни до ближайшего старта, результат последнего старта и рекорд в тройном.
  * Виджет не читает базу: приложение сохраняет готовые данные ([DiaryWidget.save]) при каждом их изменении,
- * а дни до старта считаются заново при каждом обновлении (раз в час), поэтому отсчёт верен и без открытия приложения.
+ * а дни до старта считаются заново при каждом обновлении виджета, поэтому отсчёт верен и без открытия приложения.
  */
 class DiaryWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
@@ -31,7 +31,10 @@ object DiaryWidget {
 
     /** Сохраняет данные своего дневника (не демо) и обновляет виджеты, если что-то изменилось. */
     fun save(context: Context, snapshot: WidgetSnapshot) {
-        if (snapshot == load(context)) return
+        if (snapshot == load(context)) {
+            refresh(context)
+            return
+        }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_NAME, snapshot.startName)
             .putLong(KEY_DATE, snapshot.startDate ?: -1L)
@@ -64,8 +67,8 @@ object DiaryWidget {
         if (days != null) {
             v.setTextViewText(R.id.widget_label, context.getString(R.string.widget_until_start))
             v.setViewVisibility(R.id.widget_days_row, View.VISIBLE)
-            v.setTextViewText(R.id.widget_days, if (days == 0) "Сегодня" else days.toString())
-            v.setTextViewText(R.id.widget_days_word, if (days == 0) "" else pluralRu(days, "день", "дня", "дней"))
+            v.setTextViewText(R.id.widget_days, when (days) { 0 -> "Сегодня"; 1 -> "Завтра"; else -> days.toString() })
+            v.setTextViewText(R.id.widget_days_word, if (days <= 1) "" else pluralRu(days, "день", "дня", "дней"))
             v.setTextViewText(R.id.widget_start, s.startName.orEmpty())
             v.setViewVisibility(R.id.widget_start, View.VISIBLE)
         } else {

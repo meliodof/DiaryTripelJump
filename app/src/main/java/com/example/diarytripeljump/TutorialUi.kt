@@ -58,7 +58,7 @@ val HelpTopic.icon: ImageVector
         HelpTopic.TRAININGS -> Icons.Default.FitnessCenter
         HelpTopic.STARTS -> Icons.Default.EmojiEvents
         HelpTopic.RECORDS -> Icons.Default.MilitaryTech
-        HelpTopic.ANALYTICS -> Icons.AutoMirrored.Filled.ShowChart
+        HelpTopic.ANALYTICS, HelpTopic.PERIOD_TOTALS -> Icons.AutoMirrored.Filled.ShowChart
         HelpTopic.CATALOG -> Icons.Default.Category
         HelpTopic.PROFILE -> Icons.Default.Person
         HelpTopic.SETTINGS -> Icons.Default.Settings

@@ -1315,18 +1315,13 @@ private class ExerciseRowUi(
     val result: ExerciseResult,
     val name: String,
     val title: String,
-    val best: Double?,
-    val detailLines: List<String>?,
-    val runUpLines: List<String>?
+    val detailLines: List<String>
 )
 
 private fun exerciseRowUi(exRes: ExerciseResult, exercisesList: List<Exercise>): ExerciseRowUi {
     val exName = if (exRes.exerciseName.isNotBlank()) exRes.exerciseName
     else exercisesList.find { it.id == exRes.exerciseId }?.name ?: "Упражнение"
-    // справа — лучший результат крупно, под названием — все попытки мелко
-    val attempts = exRes.setResultsJson?.split(",")?.mapNotNull { it.trim().toDoubleOrNull() }?.filter { it > 0 } ?: emptyList()
-    val lowerBetter = RecordsEngine.isLowerBetter(exName, exRes.resultUnit)
-    val candidates = attempts + listOfNotNull(exRes.result.takeIf { it > 0 })
+    val attempts = exRes.setResultsJson?.split(",")?.map { it.trim().toDoubleOrNull() ?: 0.0 }.orEmpty()
     val repsPlan = SetResults.repsBySet(exRes.sets, exRes.reps, exRes.repsPerSetJson)
     val triple = com.example.diarytripeljump.data.TripleJump.isExercise(exName)
     // у тройного в строке попытки и результат, и разбег
@@ -1339,14 +1334,15 @@ private fun exerciseRowUi(exRes: ExerciseResult, exercisesList: List<Exercise>):
             exName, exRes.isSingleLeg, exRes.legSide, exRes.inSpikes,
             exRes.inventoryName, exRes.inventoryUnit, exRes.inventoryValue, exRes.resultUnit, exRes.titleLayout
         ),
-        best = if (lowerBetter) candidates.minOrNull() else candidates.maxOrNull(),
-        detailLines = when {
-            runUpLines != null -> runUpLines.mapIndexed { i, line -> "Попытка ${i + 1}: $line" }.ifEmpty { listOf("Попытки не заполнены") }
-            attempts.isNotEmpty() -> SetResults.setLines(attempts, repsPlan, { formatRecordValue(it, exRes.resultUnit) }, exRes.isTimed)
-            repsPlan.isNotEmpty() -> listOf("Подходы: ${SetResults.label(repsPlan, exRes.isTimed)}")
-            else -> null
-        },
-        runUpLines = runUpLines
+        detailLines = if (runUpLines != null) {
+            runUpLines.mapIndexed { i, line -> "Попытка ${i + 1}: $line" }.ifEmpty { listOf("Попытки не заполнены") }
+        } else buildList {
+            if (repsPlan.isNotEmpty()) add("Подходы: ${SetResults.label(repsPlan, exRes.isTimed)}")
+            if (exRes.resultUnit != ResultUnit.NONE) {
+                val lines = SetResults.cardLines(attempts, repsPlan, { formatRecordValue(it, exRes.resultUnit) }, exRes.isTimed)
+                addAll(lines.ifEmpty { listOfNotNull(exRes.result.takeIf { it > 0 }?.let { formatRecordValue(it, exRes.resultUnit) }) })
+            }
+        }
     )
 }
 
@@ -1408,6 +1404,7 @@ private fun EditExerciseResultDialog(
             ) {
                 ExerciseResultEditorCard(
                     input = input,
+                    categoryName = catalogExercise?.categoryName,
                     onUpdate = { input = it },
                     onRemove = {},
                     modifier = Modifier.fillMaxWidth(),
@@ -1654,8 +1651,6 @@ fun TrainingSessionCard(
                     exercisesToRender.forEachIndexed { rowIndex, row ->
                         val exRes = row.result
                         val exName = row.name
-                        val best = row.best
-                        val runUpLines = row.runUpLines
                         val detailLines = row.detailLines
                         val fullTitle = row.title
 
@@ -1679,36 +1674,20 @@ fun TrainingSessionCard(
                                     fontWeight = FontWeight.Medium,
                                     color = cs.onSurface
                                 )
-                                if (!detailLines.isNullOrEmpty()) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        detailLines.forEach { line ->
-                                            Surface(
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = cs.surfaceContainerHigh
-                                            ) {
-                                                Text(
-                                                    text = line,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = cs.onSurfaceVariant,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                )
-                                            }
+                                if (detailLines.isNotEmpty()) {
+                                    Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        detailLines.take(3).forEach { line ->
+                                            Text(line, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        if (detailLines.size > 3) {
+                                            Text("Все результаты →", style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
                                         }
                                     }
                                 }
                                 if (!exRes.notes.isNullOrBlank()) {
                                     NoteLine(text = exRes.notes, maxLines = 2)
                                 }
-                            }
-                            if (best != null) {
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = formatRecordValue(best, exRes.resultUnit),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = cs.primary,
-                                    textAlign = TextAlign.End
-                                )
                             }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             if (reordering && isExpanded && exerciseCount > 1) {
@@ -2442,6 +2421,7 @@ fun ExerciseResultEditorCard(
     /** Открыть конструктор: поменять снаряд, шиповки, ногу или название этого упражнения. */
     onEditExercise: () -> Unit = {}
 ) {
+    var confirmPreviousPlan by remember { mutableStateOf(false) }
     var showReorderControls by remember { mutableStateOf(false) }
     var showPerSetDialog by remember { mutableStateOf(false) }
     var showRunUpDialog by remember { mutableStateOf(false) }
@@ -2576,20 +2556,43 @@ fun ExerciseResultEditorCard(
 
             if (expanded && previous != null) {
                 val plan = SetResults.repsBySet(previous.sets, previous.reps, previous.repsPerSetJson)
-                Text(listOfNotNull("В прошлый раз · " + formatDate(previous.date),
-                    SetResults.label(plan, previous.isTimed).takeIf { plan.isNotEmpty() },
-                    formatRecordValue(previous.result, previous.resultUnit).takeIf { previous.result > 0 && previous.resultUnit != ResultUnit.NONE }
-                ).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                if (plan.isNotEmpty() && input.setResults.isEmpty() && input.runUp.isNullOrEmpty()) {
-                    TextButton(onClick = {
-                        setsStr = previous.sets?.toString().orEmpty()
-                        repsStr = previous.reps?.toString().orEmpty()
-                        variedReps = previous.repsPerSetJson != null
-                        perSetReps.clear()
-                        perSetReps.addAll(SetResults.parseReps(previous.repsPerSetJson).orEmpty().map { it.toString() })
-                        onUpdate(input.copy(sets = previous.sets, reps = previous.reps, isTimed = previous.isTimed,
-                            repsPerSet = SetResults.parseReps(previous.repsPerSetJson)))
-                    }) { Text("Подставить подходы") }
+                val label = listOfNotNull(
+                    "В прошлый раз · " + formatDate(previous.date),
+                    plan.takeIf { it.isNotEmpty() }?.let { SetResults.label(it, previous.isTimed) },
+                    previous.result.takeIf { it > 0 && previous.resultUnit != ResultUnit.NONE }
+                        ?.let { formatRecordValue(it, previous.resultUnit) }
+                ).joinToString(" · ")
+                if (plan.isNotEmpty() && !isTriple && input.runUp == null) {
+                    TextButton(onClick = { confirmPreviousPlan = true }) { Text(label) }
+                } else {
+                    Text(label, style = MaterialTheme.typography.bodySmall)
+                }
+                if (confirmPreviousPlan) {
+                    AlertDialog(
+                        onDismissRequest = { confirmPreviousPlan = false },
+                        title = { Text("Подставить прошлые подходы?") },
+                        text = {
+                            val scheme = SetResults.label(plan, previous.isTimed)
+                            Text(if (input.setResults.isEmpty()) "Схема подходов будет заменена на $scheme."
+                            else "Схема подходов будет заменена на $scheme. Введённые значения сохранятся в прежнем порядке, но могут распределиться по подходам иначе.")
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                val differentReps = plan.distinct().size > 1
+                                setsStr = plan.size.toString()
+                                repsStr = plan.first().toString()
+                                variedReps = differentReps
+                                perSetReps.clear()
+                                if (differentReps) perSetReps.addAll(plan.map { it.toString() })
+                                onUpdate(input.copy(sets = plan.size, reps = plan.first(),
+                                    repsPerSet = plan.takeIf { differentReps }, isTimed = previous.isTimed))
+                                confirmPreviousPlan = false
+                            }) { Text("Подставить") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmPreviousPlan = false }) { Text("Отмена") }
+                        }
+                    )
                 }
             }
             if (!expanded) {
@@ -3812,7 +3815,7 @@ private fun formatDate(timestamp: Long): String {
 }
 
 /** Цвет относится к виду упражнения, а не к результату или статусу выполнения. */
-private fun exerciseCategoryColor(category: String?, fallback: Color): Color {
+internal fun exerciseCategoryColor(category: String?, fallback: Color): Color {
     val value = category?.lowercase().orEmpty()
     return when {
         "бег" in value -> Color(0xFF4F83CC)

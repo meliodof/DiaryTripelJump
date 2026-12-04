@@ -48,6 +48,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -473,7 +475,9 @@ private fun ExerciseCatalogRow(
 ) {
     val cs = MaterialTheme.colorScheme
     // нажатие на упражнение открывает конструктор
-    AppCard(onClick = onEdit) {
+    val accent = exerciseCategoryColor(exercise.categoryName, cs.primary)
+    AppCard(onClick = onEdit, containerColor = accent.copy(alpha = 0.13f).compositeOver(cs.surfaceContainerLow),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f))) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
