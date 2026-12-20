@@ -66,3 +66,9 @@ data class ComplexWithItems(
     )
     val items: List<ComplexExercise>
 )
+
+data class ExerciseWithKinds(
+    @Embedded val exercise: Exercise,
+    @Relation(parentColumn = "id", entityColumn = "exerciseId")
+    val kinds: List<ExerciseKindLink>
+)

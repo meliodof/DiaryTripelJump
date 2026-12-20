@@ -93,14 +93,11 @@ import com.example.diarytripeljump.data.RecordSummary
 import com.example.diarytripeljump.data.RecordsEngine
 import com.example.diarytripeljump.data.computeGoalProgress
 import com.example.diarytripeljump.data.RecordInsights
-import com.example.diarytripeljump.ui.theme.NumberLarge
 import androidx.compose.material3.Button
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.filled.Add
 import com.example.diarytripeljump.data.RecordPoint
 import com.example.diarytripeljump.data.ResultUnit
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.material3.VerticalDivider
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -126,6 +123,8 @@ fun DiaryScreen(
     val records by viewModel.records.collectAsState()
     val goals by viewModel.goals.collectAsState()
     val inventoryItems by viewModel.inventoryItems.collectAsState()
+    val hiddenBlocks by viewModel.hiddenHomeBlocks.collectAsState()
+    var customize by remember { mutableStateOf(false) }
     var showFavoritesPicker by remember { mutableStateOf(false) }
     var detailKey by remember { mutableStateOf<String?>(null) }
     var editingRecord by remember { mutableStateOf<RecordSummary?>(null) }
@@ -138,13 +137,13 @@ fun DiaryScreen(
     }
     val todayStart = com.example.diarytripeljump.ui.components.rememberTodayStart()
 
-    val dateText = remember {
+    val dateText = remember(todayStart) {
         SimpleDateFormat("EEEE, d MMMM", Locale("ru"))
             .format(Date())
             .replaceFirstChar { it.uppercase() }
     }
 
-    val displayGreeting = remember(athleteProfile) {
+    val displayGreeting = remember(athleteProfile, todayStart) {
         val baseGreeting = when (Calendar.getInstance()[Calendar.HOUR_OF_DAY]) {
             in 5..11 -> "Доброе утро"
             in 12..17 -> "Добрый день"
@@ -209,7 +208,27 @@ fun DiaryScreen(
                 }
             }
 
-            if (competitionPoints.isNotEmpty() || jumpSplit.second != null) {
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { onNavigate(Routes.CATALOG) }) { Text("Каталог") }
+                    TextButton(onClick = { customize = !customize }) {
+                        Text(if (customize) "Готово" else "Настроить главную")
+                    }
+                }
+                if (customize) {
+                    listOf("jump" to "Тройной прыжок", "start" to "Ближайший старт",
+                        "week" to "Неделя", "season" to "Сезон", "history" to "Прошедшие старты",
+                        "favorites" to "Избранное").forEach { (key, label) ->
+                        Row(Modifier.fillMaxWidth().clickable { viewModel.toggleHomeBlock(key) },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = key !in hiddenBlocks, onCheckedChange = null)
+                            Text(label, Modifier.padding(12.dp))
+                        }
+                    }
+                }
+            }
+
+            if ("jump" !in hiddenBlocks && (competitionPoints.isNotEmpty() || jumpSplit.second != null)) {
                 item {
                     MainJumpCard(
                         competitionPoints = competitionPoints,
@@ -222,7 +241,7 @@ fun DiaryScreen(
             }
 
 
-            item {
+            if ("start" !in hiddenBlocks) item {
                 val next = competitions
                     .filter { it.phase(todayStart) != CompetitionPhase.PAST }
                     .mapNotNull { competition ->
@@ -242,7 +261,7 @@ fun DiaryScreen(
                 }
             }
 
-            item {
+            if ("week" !in hiddenBlocks) item {
                 Box(modifier = Modifier.coachTarget("home.week")) {
                     WeekOverviewCard(
                         trainings = trainings,
@@ -252,7 +271,7 @@ fun DiaryScreen(
                 }
             }
 
-            item {
+            if ("season" !in hiddenBlocks) item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader(
                         title = "Сезон ${uiState.seasonStats?.year ?: Calendar.getInstance()[Calendar.YEAR]}",
@@ -268,7 +287,7 @@ fun DiaryScreen(
                 }
             }
 
-            item {
+            if ("history" !in hiddenBlocks) item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader(
                         title = "Результаты в тройном прыжке",
@@ -299,7 +318,7 @@ fun DiaryScreen(
                 }
             }
 
-            item {
+            if ("favorites" !in hiddenBlocks) item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader(
                         title = "Мои упражнения",
@@ -394,7 +413,7 @@ fun DiaryScreen(
     }
 }
 
-/** Главная карточка: тройной на соревнованиях и на тренировках — две половины с динамикой. */
+/** Главная карточка: тройной на соревнованиях и на тренировках — два ряда с динамикой. */
 @Composable
 private fun MainJumpCard(
     competitionPoints: List<RecordPoint>,
@@ -412,21 +431,19 @@ private fun MainJumpCard(
                 color = cs.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
-            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                JumpHalf(
+            Column(modifier = Modifier.fillMaxWidth()) {
+                JumpTrendRow(
                     title = "На соревнованиях",
                     points = competitionPoints,
                     color = MaterialTheme.extraColors.gold,
-                    onClick = onCompetition,
-                    modifier = Modifier.weight(1f)
+                    onClick = onCompetition
                 )
-                VerticalDivider(color = cs.outlineVariant, modifier = Modifier.padding(vertical = 12.dp))
-                JumpHalf(
+                HorizontalDivider(color = cs.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
+                JumpTrendRow(
                     title = "На тренировках",
                     points = training?.points.orEmpty(),
                     color = cs.primary,
-                    onClick = onTraining,
-                    modifier = Modifier.weight(1f)
+                    onClick = onTraining
                 )
             }
         }
@@ -434,7 +451,7 @@ private fun MainJumpCard(
 }
 
 @Composable
-private fun JumpHalf(title: String, points: List<RecordPoint>, color: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun JumpTrendRow(title: String, points: List<RecordPoint>, color: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     val best = points.maxOfOrNull { it.value }
     val season = RecordInsights.seasonBest(points, lowerIsBetter = false)
@@ -444,21 +461,20 @@ private fun JumpHalf(title: String, points: List<RecordPoint>, color: Color, onC
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Text(text = title, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-        Text(text = best?.let { formatRecordValue(it, ResultUnit.M) } ?: "—", style = NumberLarge, color = cs.onSurface, maxLines = 1)
-        Text(
-            text = season?.let { "Сезон: ${formatRecordValue(it, ResultUnit.M)}" } ?: "В сезоне нет",
-            style = MaterialTheme.typography.bodySmall,
-            color = cs.onSurfaceVariant
-        )
-        Sparkline(
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                season?.let { Text("Сезон · ${formatRecordValue(it, ResultUnit.M)}",
+                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
+            }
+            Text(best?.let { formatRecordValue(it, ResultUnit.M) } ?: "Нет данных",
+                style = NumberMedium, color = cs.onSurface)
+        }
+        if (points.isNotEmpty()) Sparkline(
             values = points.takeLast(12).map { it.value },
             lowerIsBetter = false,
             color = color,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(32.dp)
-                .padding(top = 4.dp)
+            modifier = Modifier.fillMaxWidth().height(40.dp).padding(top = 4.dp)
         )
     }
 }
@@ -642,7 +658,8 @@ private fun WeekOverviewCard(
     competitions: List<Competition>,
     onClick: () -> Unit
 ) {
-    val week = remember(trainings, competitions) { buildWeek(trainings, competitions) }
+    val today = com.example.diarytripeljump.ui.components.rememberTodayStart()
+    val week = remember(trainings, competitions, today) { buildWeek(trainings, competitions) }
     val trainedCount = week.count { it.trained }
 
     AppCard(onClick = onClick) {
@@ -749,31 +766,38 @@ private fun SeasonStatsRow(
     val best = stats?.bestTripleJump
     val bestText = if (best != null && best > 0) String.format(Locale.getDefault(), "%.2f", best) else "—"
 
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        StatTile(
-            value = "${stats?.totalCompetitions ?: 0}",
-            label = "Стартов",
-            icon = Icons.Default.EmojiEvents,
-            tint = MaterialTheme.colorScheme.tertiary,
-            modifier = Modifier.weight(1f),
-            onClick = onCompetitionsClick
-        )
-        StatTile(
-            value = "${stats?.totalTrainings ?: 0}",
-            label = "Тренировок",
-            icon = Icons.Default.FitnessCenter,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.weight(1f),
-            onClick = onTrainingsClick
-        )
-        StatTile(
-            value = bestText,
-            label = "Лучший, м",
-            icon = Icons.AutoMirrored.Filled.TrendingUp,
-            tint = MaterialTheme.colorScheme.secondary,
-            modifier = Modifier.weight(1f),
-            onClick = onRecordsClick
-        )
+    androidx.compose.foundation.layout.BoxWithConstraints {
+        val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        androidx.compose.foundation.layout.FlowRow(
+            maxItemsInEachRow = if (maxWidth.value >= 312f * scale) 3 else 1,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            StatTile(
+                value = "${stats?.totalCompetitions ?: 0}",
+                label = "Стартов",
+                icon = Icons.Default.EmojiEvents,
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.weight(1f),
+                onClick = onCompetitionsClick
+            )
+            StatTile(
+                value = "${stats?.totalTrainings ?: 0}",
+                label = "Тренировок",
+                icon = Icons.Default.FitnessCenter,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+                onClick = onTrainingsClick
+            )
+            StatTile(
+                value = bestText,
+                label = "Лучший, м",
+                icon = Icons.AutoMirrored.Filled.TrendingUp,
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.weight(1f),
+                onClick = onRecordsClick
+            )
+        }
     }
 }
 
@@ -843,7 +867,7 @@ private fun FavoriteExerciseRow(
     // последний внесённый результат этого упражнения
     val last = remember(trainings, key) {
         trainings.asSequence()
-            .filter { !it.training.isSkipped }
+            .filter { !it.training.isSkipped && it.training.completed == true }
             .flatMap { it.exerciseResults.asSequence() }
             .filter {
                 RecordsEngine.exerciseRecordKey(
@@ -971,11 +995,11 @@ private fun buildWeek(
     val todayKey = dayKey(cal.timeInMillis)
     cal.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
 
-    val trainedKeys = trainings.filter { !it.training.isSkipped }.map { dayKey(it.training.date) }.toSet()
+    val trainedKeys = trainings.filter { !it.training.isSkipped && it.training.completed == true }.map { dayKey(it.training.date) }.toSet()
     val skippedKeys = trainings.filter { it.training.isSkipped }.map { dayKey(it.training.date) }.toSet()
     val competitionKeys = competitions
         .filter { it.status != CompetitionStatus.SKIPPED && it.status != CompetitionStatus.CANCELLED }
-        .map { dayKey(it.date) }
+        .flatMap { it.performanceDates() }.map(::dayKey)
         .toSet()
 
     val labels = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")

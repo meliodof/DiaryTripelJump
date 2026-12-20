@@ -6,6 +6,10 @@ import android.content.Context
 class AppPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
+    var hiddenHomeBlocks: Set<String>
+        get() = prefs.getStringSet("hidden_home_blocks", emptySet()).orEmpty().toSet()
+        set(value) = prefs.edit().putStringSet("hidden_home_blocks", value).apply()
+
     var isDarkTheme: Boolean
         get() = prefs.getBoolean(KEY_DARK_THEME, false)
         set(value) = prefs.edit().putBoolean(KEY_DARK_THEME, value).apply()
@@ -46,6 +50,20 @@ class AppPreferences(context: Context) {
             value.toDoubleOrNull()?.let { key to it }
         }.toMap()
         set(value) = prefs.edit().putString(KEY_HIDDEN, value.entries.joinToString("\u001E") { "${it.key}\u001F${it.value}" }).apply()
+
+    private fun bestKey(demo: Boolean) = if (demo) "known_best_demo" else "known_best_own"
+
+    fun readKnownBest(demo: Boolean): Map<String, Double> {
+        val saved = prefs.getString(bestKey(demo), null) ?: return emptyMap()
+        return runCatching {
+            val json = org.json.JSONObject(saved)
+            json.keys().asSequence().associateWith { json.getDouble(it) }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun writeKnownBest(demo: Boolean, best: Map<String, Double>) {
+        prefs.edit().putString(bestKey(demo), org.json.JSONObject(best).toString()).apply()
+    }
 
     /** Версия набора демо-данных, которым заполнена демо-база; при новой версии база создаётся заново. */
     var demoSeedVersion: Int

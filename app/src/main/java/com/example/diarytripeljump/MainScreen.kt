@@ -5,26 +5,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import com.example.diarytripeljump.ui.components.coachTarget
 import com.example.diarytripeljump.ui.components.LocalOpenSettings
 import com.example.diarytripeljump.ui.components.LocalCoach
-import com.example.diarytripeljump.ui.components.CoachOverlay
 import com.example.diarytripeljump.ui.components.CoachController
 import com.example.diarytripeljump.data.HelpTopic
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.ui.graphics.Color
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.width
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -50,9 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -68,17 +55,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
-import com.example.diarytripeljump.data.RecordInsights
 import com.example.diarytripeljump.data.RecordSummary
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -216,7 +196,7 @@ fun MainScreen(
                     enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                     exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
                 ) {
-                    AppNavigationBar(current = currentTop, onSelect = onSelectTab)
+                    AppNavigationBar(current = if (currentTop == TopLevelDestination.CATALOG) TopLevelDestination.HOME else currentTop, onSelect = onSelectTab)
                 }
             }
         }
@@ -228,7 +208,7 @@ fun MainScreen(
                 .consumeWindowInsets(innerPadding)
         ) {
             if (showNavigation && isWide) {
-                AppNavigationRail(current = currentTop, onSelect = onSelectTab)
+                AppNavigationRail(current = if (currentTop == TopLevelDestination.CATALOG) TopLevelDestination.HOME else currentTop, onSelect = onSelectTab)
             }
 
             Box(
@@ -428,69 +408,29 @@ private fun DemoModeBar(onExit: () -> Unit) {
 }
 
 /** Плавающая панель: цветная подложка перетекает к выбранной вкладке, нажатие отдаётся лёгкой вибрацией. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun AppNavigationBar(
     current: TopLevelDestination?,
     onSelect: (TopLevelDestination) -> Unit
 ) {
-    val cs = MaterialTheme.colorScheme
-    val haptics = LocalHapticFeedback.current
-    val items = TopLevelDestination.entries
-    val shape = RoundedCornerShape(26.dp)
-    Surface(
-        modifier = Modifier
-            .navigationBarsPadding()
-            .coachTarget("nav")
-            .padding(horizontal = 10.dp, vertical = 8.dp)
-            .fillMaxWidth()
-            .height(66.dp),
-        shape = shape,
-        color = cs.surface,
-        shadowElevation = 10.dp
+    val items = TopLevelDestination.entries.filterNot { it == TopLevelDestination.CATALOG }
+    androidx.compose.material3.NavigationBar(
+        modifier = Modifier.fillMaxWidth().coachTarget("nav"),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer
     ) {
-        // выбранная вкладка шире остальных и показывает подпись: шесть вкладок помещаются без мелкого текста
-        Row(modifier = Modifier.fillMaxSize().padding(5.dp)) {
-            items.forEach { item ->
-                val selected = item == current
-                val weight by animateFloatAsState(
-                    targetValue = if (selected) 2.4f else 1f,
-                    animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f),
-                    label = "navWeight"
-                )
-                val background by animateColorAsState(if (selected) cs.primary else Color.Transparent, label = "navBackground")
-                val color by animateColorAsState(if (selected) cs.onPrimary else cs.onSurfaceVariant, label = "navColor")
-                Row(
-                    modifier = Modifier
-                        .weight(weight)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(21.dp))
-                        .background(background)
-                        .selectable(selected = selected, role = Role.Tab, onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelect(item)
-                        }),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (selected) item.selectedIcon else item.icon,
-                        contentDescription = item.label,
-                        tint = color,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    AnimatedVisibility(visible = selected) {
-                        Text(
-                            text = item.label,
-                            color = color,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Clip,
-                            modifier = Modifier.padding(start = 6.dp)
-                        )
-                    }
-                }
-            }
+        items.forEach { item ->
+            val selected = item == current
+            NavigationBarItem(
+                selected = selected,
+                onClick = { onSelect(item) },
+                icon = {
+                    Icon(if (selected) item.selectedIcon else item.icon,
+                        contentDescription = if (selected) null else item.label)
+                },
+                label = { Text(item.label, style = MaterialTheme.typography.labelSmall) },
+                alwaysShowLabel = false
+            )
         }
     }
 }
@@ -501,28 +441,30 @@ private fun AppNavigationRail(
     current: TopLevelDestination?,
     onSelect: (TopLevelDestination) -> Unit
 ) {
-    NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-        TopLevelDestination.entries.forEach { item ->
-            val selected = item == current
-            NavigationRailItem(
-                selected = selected,
-                onClick = { onSelect(item) },
-                icon = {
-                    Icon(
-                        imageVector = if (selected) item.selectedIcon else item.icon,
-                        contentDescription = item.label
+    NavigationRail(modifier = Modifier.coachTarget("nav"), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            TopLevelDestination.entries.filterNot { it == TopLevelDestination.CATALOG }.forEach { item ->
+                val selected = item == current
+                NavigationRailItem(
+                    selected = selected,
+                    onClick = { onSelect(item) },
+                    icon = {
+                        Icon(
+                            imageVector = if (selected) item.selectedIcon else item.icon,
+                            contentDescription = null
+                        )
+                    },
+                    label = { Text(text = item.label, style = MaterialTheme.typography.labelMedium) },
+                    alwaysShowLabel = true,
+                    colors = NavigationRailItemDefaults.colors(
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                },
-                label = { Text(text = item.label, fontSize = 12.sp, maxLines = 1) },
-                alwaysShowLabel = true,
-                colors = NavigationRailItemDefaults.colors(
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            )
+            }
         }
     }
 }

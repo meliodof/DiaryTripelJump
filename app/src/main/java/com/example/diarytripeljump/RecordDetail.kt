@@ -67,6 +67,9 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -207,9 +210,13 @@ private fun HeroStat(label: String, value: String, modifier: Modifier = Modifier
 private fun ChartCard(record: RecordSummary, goal: ExerciseGoal?, competitions: List<Competition>) {
     val cs = MaterialTheme.colorScheme
     var range by remember { mutableStateOf(ChartRange.ALL) }
-    val points = remember(record.points, range) { RecordInsights.inRange(record.points, range).sortedBy { it.date } }
-    var picked by remember(points) { mutableStateOf<RecordPoint?>(null) }
-    val shown = picked ?: points.lastOrNull()
+    var byDay by remember(record.key) { mutableStateOf(false) }
+    val history = remember(record.points, range) { RecordInsights.inRange(record.points, range).sortedBy { it.date } }
+    val points = remember(history, byDay) {
+        if (byDay) RecordInsights.dailyBest(history, record.lowerIsBetter) else history
+    }
+    var picked by remember(points) { mutableStateOf<Int?>(null) }
+    val shown = points.getOrNull(picked ?: points.lastIndex)
 
     AppCard {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -227,7 +234,7 @@ private fun ChartCard(record: RecordSummary, goal: ExerciseGoal?, competitions: 
                     )
                 }
                 Text(
-                    text = "${points.size} ${pluralRu(points.size, "результат", "результата", "результатов")}",
+                    text = if (byDay) "${points.size} ${pluralRu(points.size, "день", "дня", "дней")}" else "${points.size} ${pluralRu(points.size, "результат", "результата", "результатов")}",
                     style = MaterialTheme.typography.labelMedium,
                     color = cs.onSurfaceVariant
                 )
@@ -241,10 +248,17 @@ private fun ChartCard(record: RecordSummary, goal: ExerciseGoal?, competitions: 
                     modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp)
                 )
             } else {
+                if (history.size > 1) SegmentedControl(
+                    options = listOf("Все попытки", "Лучшие по дням"),
+                    selectedIndex = if (byDay) 1 else 0,
+                    onSelect = { byDay = it == 1; picked = null }
+                )
                 ProgressChart(
+                    byDay = byDay,
                     points = points,
                     lowerIsBetter = record.lowerIsBetter,
                     target = goal?.targetValue,
+                    unit = record.unit,
                     picked = picked,
                     onPick = { picked = it }
                 )
@@ -281,123 +295,142 @@ private fun ChartCard(record: RecordSummary, goal: ExerciseGoal?, competitions: 
 /** Линия рисуется слева направо; палец на графике показывает значение любой точки. */
 @Composable
 private fun ProgressChart(
+    byDay: Boolean,
     points: List<RecordPoint>,
     lowerIsBetter: Boolean,
     target: Double?,
-    picked: RecordPoint?,
-    onPick: (RecordPoint?) -> Unit
+    unit: ResultUnit,
+    picked: Int?,
+    onPick: (Int?) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val gold = MaterialTheme.extraColors.gold
+    val lineColor = if (points.all { it.isCompetition }) gold else cs.primary
     val haptics = LocalHapticFeedback.current
-    val reveal = remember(points) { Animatable(0f) }
-    LaunchedEffect(points) { reveal.animateTo(1f, tween(durationMillis = 800, easing = FastOutSlowInEasing)) }
-
-    // масштаб двумя пальцами, как у фотографии; двойное нажатие возвращает весь период
-    val window = remember(points) { ChartWindow() }
-    val first = points.first().date
-    val spanTime = (points.last().date - first).coerceAtLeast(1L)
-    fun positionOf(p: RecordPoint): Float = if (points.size == 1) 0.5f else (p.date - first).toFloat() / spanTime
-
-    // шкала по видимым точкам: при приближении график растягивается и по высоте
-    val inWindow = points.filter { window.screen(positionOf(it)) in -0.001f..1.001f }.ifEmpty { points }
-    val values = inWindow.map { it.value } + listOfNotNull(target)
-    val low = values.min()
-    val high = values.max()
-    val span = (high - low).takeIf { it > 0 } ?: (abs(high) * 0.1).coerceAtLeast(1.0)
-
-    fun xOf(p: RecordPoint, width: Float): Float = window.screen(positionOf(p)) * width
-
-    fun yOf(value: Double, height: Float): Float {
-        val share = ((value - low) / span).toFloat()
-        // выше на графике всегда лучше, даже если лучший результат меньше по числу
-        val up = if (lowerIsBetter) 1f - share else share
-        return height - (0.1f + up * 0.8f) * height
+    val last = points.lastIndex
+    val window = remember(points, byDay) { ChartWindow(last.coerceIn(1, 64).toFloat()) }
+    val positions = remember(points, byDay) {
+        val dates = points.map { startOfDay(it.date) }
+        if (byDay) {
+            val scale = ChartData.positions(dates, byOrder = false)
+            dates.map { scale.getValue(it) }
+        } else points.indices.map { if (last == 0) 0.5f else it.toFloat() / last }
+    }
+    fun position(i: Int) = positions[i]
+    val visible = points.indices.filter { window.screen(position(it)) in -0.0001f..1.0001f }
+    val firstVisible = visible.firstOrNull() ?: 0
+    val lastVisible = visible.lastOrNull() ?: last
+    val values = points.subList(firstVisible, lastVisible + 1).map { it.value } + listOfNotNull(target)
+    LaunchedEffect(window.start, window.zoom, byDay) {
+        if (visible.isEmpty()) {
+            window.reset()
+            onPick(null)
+        } else if ((picked ?: last) !in firstVisible..lastVisible) {
+            onPick(lastVisible)
+        }
+    }
+    val (low, high) = ChartData.yBounds(values, ChartMode.ABSOLUTE, false)
+    val ticks = ChartData.niceTicks(low, high, 4)
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.labelSmall.copy(color = cs.onSurfaceVariant)
+    val labels = ticks.map { measurer.measure(formatRecordValue(it, unit), style) }
+    val density = LocalDensity.current
+    val left = (labels.maxOfOrNull { it.size.width } ?: 0) + with(density) { 8.dp.toPx() }
+    val inset = with(density) { 7.dp.toPx() }
+    fun plotWidth(w: Float) = (w - left - 2 * inset).coerceAtLeast(1f)
+    fun x(i: Int, w: Float) = left + inset + window.screen(position(i)) * plotWidth(w)
+    fun nearest(px: Float, w: Float): Int {
+        val fraction = ((px - left - inset) / plotWidth(w)).coerceIn(0f, 1f)
+        return points.indices.minBy { abs(window.screen(position(it)) - fraction) }
+    }
+    fun y(value: Double, h: Float): Float {
+        val fraction = ((value - low) / (high - low)).toFloat()
+        return h * (0.1f + 0.8f * (if (lowerIsBetter) fraction else 1f - fraction))
     }
 
-    fun nearest(x: Float, width: Float): RecordPoint = points.minBy { abs(xOf(it, width) - x) }
-
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(190.dp)
-            .pinchZoom(window, onZoom = { onPick(null) })
-            .pointerInput(points) {
-                detectTapGestures(onDoubleTap = { window.reset(); onPick(null) }) { offset ->
-                    onPick(nearest(offset.x, size.width.toFloat()))
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                }
-            }
-            .pointerInput(points) {
-                var last: RecordPoint? = null
-                // только горизонтальное движение: вертикальное остаётся прокруткой экрана
-                detectHorizontalDragGestures(onDragEnd = { onPick(null) }, onDragCancel = { onPick(null) }) { change, _ ->
-                    val point = nearest(change.position.x, size.width.toFloat())
-                    if (point != last) {
-                        last = point
-                        onPick(point)
+        Canvas(
+            Modifier.fillMaxWidth().height(180.dp).clipToBounds()
+                .pinchZoom(window, onZoom = { onPick(null) })
+                .pointerInput(points, byDay, left, inset) {
+                    detectTapGestures(onDoubleTap = { window.reset(); onPick(null) }) { tap ->
+                        onPick(nearest(tap.x, size.width.toFloat()))
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                 }
+                .pointerInput(points, byDay, left, inset) {
+                    var previous = -1
+                    detectHorizontalDragGestures(onDragStart = { previous = -1 }) { change, _ ->
+                        val i = nearest(change.position.x, size.width.toFloat())
+                        if (i != previous) {
+                            previous = i
+                            onPick(i)
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                }
+        ) {
+            val w = size.width
+            val h = size.height
+            ticks.forEachIndexed { i, value ->
+                val gy = y(value, h)
+                drawLine(cs.outlineVariant, Offset(left, gy), Offset(w, gy))
+                drawText(labels[i], topLeft = Offset(0f, gy - labels[i].size.height / 2f))
             }
-    ) {
-        val w = size.width
-        val h = size.height
-        val line = Path()
-        points.forEachIndexed { i, p ->
-            val x = xOf(p, w)
-            val y = yOf(p.value, h)
-            if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
+            clipRect(left = left) {
+                val start = (firstVisible - 1).coerceAtLeast(0)
+                val end = (lastVisible + 1).coerceAtMost(last)
+                val line = Path().apply {
+                    moveTo(x(start, w), y(points[start].value, h))
+                    for (i in start + 1..end) lineTo(x(i, w), y(points[i].value, h))
+                }
+                val area = Path().apply {
+                    addPath(line)
+                    lineTo(x(end, w), h)
+                    lineTo(x(start, w), h)
+                    close()
+                }
+                drawPath(area, Brush.verticalGradient(listOf(lineColor.copy(alpha = 0.22f), Color.Transparent)))
+                if (target != null) {
+                    val gy = y(target, h)
+                    drawLine(gold, Offset(left, gy), Offset(w, gy), 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f)))
+                }
+                drawPath(line, lineColor, style = Stroke(width = 2.dp.toPx(), join = StrokeJoin.Round))
+                val showMarkers = (firstVisible until lastVisible).all { x(it + 1, w) - x(it, w) >= 14.dp.toPx() }
+                val selected = picked ?: last
+                for (i in firstVisible..lastVisible) {
+                    if (!showMarkers && i != selected) continue
+                    val center = Offset(x(i, w), y(points[i].value, h))
+                    val color = if (points[i].isCompetition) gold else cs.primary
+                    if (i == selected) drawCircle(cs.surface, 7.dp.toPx(), center)
+                    drawCircle(color, (if (i == selected) 4.5.dp else 3.dp).toPx(), center)
+                }
+            }
         }
-        val area = Path().apply {
-            addPath(line)
-            lineTo(xOf(points.last(), w), h)
-            lineTo(xOf(points.first(), w), h)
-            close()
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            val firstDate = fullDate(points[firstVisible].date)
+            val lastDate = fullDate(points[lastVisible].date)
+            Text(firstDate, style = style)
+            if (firstDate != lastDate) Text(lastDate, style = style)
         }
-
-        if (target != null) {
-            val y = yOf(target, h)
-            drawLine(
-                color = gold,
-                start = Offset(0f, y),
-                end = Offset(w, y),
-                strokeWidth = 1.5.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f))
+        if (last > 0) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Результат ${(picked ?: last) + 1} из ${points.size}",
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                if (window.isZoomed) TextButton(onClick = { window.reset(); onPick(null) }) { Text("Сброс") }
+                if (window.zoom < last.coerceAtMost(64)) TextButton(onClick = {
+                    val focus = window.screen(position(picked ?: last)).coerceIn(0f, 1f)
+                    window.zoomBy(2f, focus)
+                }) { Text("Приблизить") }
+            }
+            if (window.isZoomed) androidx.compose.material3.Slider(
+                value = window.slider, onValueChange = {
+                    window.slider = it
+                    onPick(points.indices.minBy { abs(window.screen(position(it)) - 0.5f) })
+                }
             )
         }
-
-        clipRect(right = w * reveal.value) {
-            drawPath(area, Brush.verticalGradient(listOf(cs.primary.copy(alpha = 0.28f), Color.Transparent)))
-            drawPath(line, cs.primary, style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            points.forEach { p ->
-                val center = Offset(xOf(p, w), yOf(p.value, h))
-                drawCircle(if (p.isCompetition) gold else cs.primary, radius = 3.5.dp.toPx(), center = center)
-            }
-        }
-
-        picked?.let { p ->
-            val x = xOf(p, w)
-            val center = Offset(x, yOf(p.value, h))
-            drawLine(cs.outline, Offset(x, 0f), Offset(x, h), strokeWidth = 1.dp.toPx())
-            drawCircle(cs.surface, radius = 8.dp.toPx(), center = center)
-            drawCircle(cs.primary, radius = 5.dp.toPx(), center = center)
-        }
-    }
-    if (points.size > 1) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = if (window.isZoomed) "Масштаб ${window.label}" else "Раздвиньте двумя пальцами, чтобы приблизить",
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant,
-                modifier = Modifier.weight(1f)
-            )
-            if (window.isZoomed) {
-                TextButton(onClick = { window.reset(); onPick(null) }) { Text("Весь период") }
-            }
-        }
-    }
     }
 }
 
@@ -527,18 +560,29 @@ fun Sparkline(values: List<Double>, lowerIsBetter: Boolean, color: Color, modifi
     val reveal = remember(values) { Animatable(0f) }
     LaunchedEffect(values) { reveal.animateTo(1f, tween(durationMillis = 700, easing = FastOutSlowInEasing)) }
     Canvas(modifier = modifier.clipToBounds()) {
-        if (values.size < 2) return@Canvas
+        if (values.isEmpty()) return@Canvas
         val low = values.min()
-        val span = (values.max() - low).takeIf { it > 0 } ?: 1.0
+        val span = values.max() - low
+        val inset = minOf(5.dp.toPx(), size.width / 2, size.height / 2)
         val line = Path()
-        values.forEachIndexed { i, v ->
-            val x = i.toFloat() / values.lastIndex * size.width
-            val share = ((v - low) / span).toFloat()
-            val y = size.height - (0.1f + (if (lowerIsBetter) 1f - share else share) * 0.8f) * size.height
+        var lastPoint = Offset.Zero
+        values.forEachIndexed { i, value ->
+            val x = if (values.size == 1) size.width / 2 else inset + i.toFloat() / values.lastIndex * (size.width - 2 * inset)
+            val share = if (span == 0.0) 0.5f else ((value - low) / span).toFloat()
+            val y = inset + (if (lowerIsBetter) share else 1f - share) * (size.height - 2 * inset)
+            lastPoint = Offset(x, y)
             if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
         }
         clipRect(right = size.width * reveal.value) {
-            drawPath(line, color, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            val area = Path().apply {
+                addPath(line)
+                lineTo(lastPoint.x, size.height)
+                lineTo(inset, size.height)
+                close()
+            }
+            drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = 0.22f), Color.Transparent)))
+            drawPath(line, color, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawCircle(color, 3.dp.toPx(), lastPoint)
         }
     }
 }

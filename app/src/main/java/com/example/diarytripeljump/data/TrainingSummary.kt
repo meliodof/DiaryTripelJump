@@ -26,7 +26,7 @@ fun trainingSummary(rows: List<TrainingWithExercises>, from: Long, until: Long):
             group.map { it.first }.distinct().map { it to byId.getValue(it) }.sortedByDescending { it.second }, key
         )
     }.sortedWith(compareByDescending<ExerciseFrequency> { it.entries }.thenBy { it.title })
-    return TrainingSummary(done.size, selected.count { it.training.isSkipped },
+    return TrainingSummary(done.size, selected.count { countsAsSkip(it) },
         selected.count { !it.training.isSkipped && it.training.completed == false },
         selected.count { !it.training.isSkipped && it.training.completed == null },
         done.map { startOfDay(it.training.date) }.distinct().size, entries.size,
@@ -60,7 +60,7 @@ fun trainingChartSeries(rows: List<TrainingWithExercises>, now: Long): List<Anal
         series("done", "Выполненные тренировки за неделю", "трен.") { it.sessions.toDouble() },
         series("planned", "Запланированные тренировки за неделю", "трен.") { it.planned.toDouble() },
         series("skipped", "Пропуски за неделю", "трен.") { it.skipped.toDouble() },
-        series("unmarked", "Тренировки без отметки за неделю", "трен.") { it.unmarked.toDouble() },
+        series("unmarked", "Текущие тренировки за неделю", "трен.") { it.unmarked.toDouble() },
         series("days", "Тренировочные дни за неделю", "дн.") { it.activeDays.toDouble() },
         series("exercises", "Упражнения за неделю", "упр.") { it.exercises.toDouble() },
         series("variety", "Разные упражнения за неделю", "упр.") { it.frequencies.size.toDouble() },

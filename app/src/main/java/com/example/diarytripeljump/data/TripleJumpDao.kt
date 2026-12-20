@@ -99,6 +99,9 @@ interface JumpAttemptDao {
 
 @Dao
 interface TrainingSessionDao {
+    @Query("SELECT * FROM training_sessions WHERE id = :id")
+    suspend fun sessionById(id: Long): TrainingSession?
+
     @Query("UPDATE training_sessions SET completed = :completed, isSkipped = :skipped, skipReason = CASE WHEN :skipped THEN skipReason ELSE NULL END WHERE id = :id")
     suspend fun mark(id: Long, completed: Boolean?, skipped: Boolean)
 
@@ -140,6 +143,16 @@ interface CustomExerciseCategoryDao {
 
 @Dao
 interface ExerciseDao {
+    @Transaction
+    @Query("SELECT * FROM exercises ORDER BY name")
+    fun catalog(): Flow<List<ExerciseWithKinds>>
+
+    @Query("DELETE FROM exercise_kinds WHERE exerciseId = :id")
+    suspend fun clearKinds(id: Long)
+
+    @Insert
+    suspend fun insertKinds(rows: List<ExerciseKindLink>)
+
     @Query("SELECT * FROM exercises ORDER BY name")
     fun getAllExercises(): Flow<List<Exercise>>
 
@@ -171,6 +184,9 @@ interface ExerciseResultDao {
 
     @Query("SELECT * FROM exercise_results ORDER BY date DESC")
     fun getAllExerciseResults(): Flow<List<ExerciseResult>>
+
+    @Query("SELECT * FROM exercise_results WHERE trainingSessionId IS NULL ORDER BY date DESC")
+    fun getStandaloneResults(): Flow<List<ExerciseResult>>
 
     @Query("SELECT * FROM exercise_results WHERE exerciseId = :exerciseId ORDER BY date DESC")
     fun getResultsForExercise(exerciseId: Long): Flow<List<ExerciseResult>>

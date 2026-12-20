@@ -36,8 +36,14 @@ data class ExerciseResultInput(
     /** Заметка к упражнению в этой тренировке: самочувствие, техника, условия. */
     val notes: String? = null,
     /** Комментарии к отдельным подходам и попыткам, формат [AttemptNotes]; при правке тренировки переносятся. */
-    val attemptNotes: String? = null
+    val attemptNotes: String? = null,
+    val category: String? = null,
+    val sourceResultId: Long? = null
 )
+
+internal fun ExerciseResultInput.catalogCategory(): String =
+    category ?: if (TripleJump.isExercise(exerciseName)) TripleJump.CATEGORY
+    else ExerciseKinds.suggest(exerciseName, inventoryName).joinToString(ExerciseKinds.separator).ifBlank { ExerciseKinds.OTHER }
 
 /** Результат старта в тройном прыжке для главного экрана. */
 data class StartResultUi(
@@ -95,6 +101,16 @@ class DiaryViewModel(
     private val preferences: AppPreferences
 ) : ViewModel() {
 
+    private val _hiddenHomeBlocks = MutableStateFlow(preferences.hiddenHomeBlocks)
+    val hiddenHomeBlocks = _hiddenHomeBlocks.asStateFlow()
+
+    fun toggleHomeBlock(key: String) {
+        val hidden = _hiddenHomeBlocks.value
+        val updated = if (key in hidden) hidden - key else hidden + key
+        preferences.hiddenHomeBlocks = updated
+        _hiddenHomeBlocks.value = updated
+    }
+
     private val _uiState = MutableStateFlow(DiaryUiState())
     val uiState: StateFlow<DiaryUiState> = _uiState.asStateFlow()
 
@@ -104,22 +120,29 @@ class DiaryViewModel(
     private val _customPalette = MutableStateFlow(preferences.customPalette)
     val customPalette: StateFlow<CustomPalette?> = _customPalette.asStateFlow()
 
-    val athleteProfile: StateFlow<AthleteProfile?> = repository.getProfile()
+    private val athleteProfileRows = repository.getProfile().shareIn(viewModelScope, AppSharing, replay = 1)
+    val athleteProfile: StateFlow<AthleteProfile?> = athleteProfileRows
         .stateIn(viewModelScope, AppSharing, null)
 
-    val allCompetitions: StateFlow<List<Competition>> = repository.getAllCompetitions()
+    private val allCompetitionsRows = repository.getAllCompetitions().shareIn(viewModelScope, AppSharing, replay = 1)
+    val allCompetitions: StateFlow<List<Competition>> = allCompetitionsRows
         .stateIn(viewModelScope, AppSharing, emptyList())
 
-    val allTrainingsWithExercises: StateFlow<List<TrainingWithExercises>> = repository.getAllTrainingsWithExercises()
+    private val resultWriter = TrainingResultWriter(repository)
+    private val timeline = TrainingTimeline(repository, viewModelScope)
+    fun savedTraining(id: Long) = timeline.original(id)
+    val allTrainingsWithExercises = timeline.sessions
+
+    private val allExercisesRows = repository.getAllExercises().shareIn(viewModelScope, AppSharing, replay = 1)
+    val allExercises: StateFlow<List<Exercise>> = allExercisesRows
         .stateIn(viewModelScope, AppSharing, emptyList())
 
-    val allExercises: StateFlow<List<Exercise>> = repository.getAllExercises()
+    private val rawTripleJumpResultsRows = repository.getAllResults().shareIn(viewModelScope, AppSharing, replay = 1)
+    val rawTripleJumpResults: StateFlow<List<TripleJumpResult>> = rawTripleJumpResultsRows
         .stateIn(viewModelScope, AppSharing, emptyList())
 
-    val rawTripleJumpResults: StateFlow<List<TripleJumpResult>> = repository.getAllResults()
-        .stateIn(viewModelScope, AppSharing, emptyList())
-
-    private val allExerciseResults: StateFlow<List<ExerciseResult>> = repository.getAllExerciseResults()
+    private val allExerciseResultsRows = timeline.results
+    private val allExerciseResults: StateFlow<List<ExerciseResult>> = allExerciseResultsRows
         .stateIn(viewModelScope, AppSharing, emptyList())
 
     /** Инвентарь пользователя (название + единица измерения: см или кг). */
@@ -130,8 +153,7 @@ class DiaryViewModel(
      * Рекорды вычисляются из результатов тренировок и ручных записей — новый результат
      * автоматически создаёт или обновляет рекорд, а удаление тренировки откатывает его.
      */
-    private val recordOverrides: StateFlow<List<RecordOverride>> = repository.getAllRecordOverrides()
-        .stateIn(viewModelScope, AppSharing, emptyList())
+    private val recordOverrides = repository.getAllRecordOverrides()
 
     /** Подготовительные периоды, отображаемые на календаре тренировок. */
     val trainingPeriods: StateFlow<List<TrainingPeriod>> = repository.getAllTrainingPeriods()
@@ -150,31 +172,21 @@ class DiaryViewModel(
 
     // Тяжёлые вычисления — в фоновом потоке, чтобы не задерживать отрисовку при переключении вкладок
     private val allRecords: StateFlow<List<RecordSummary>> =
-        combine(rawTripleJumpResults, allExerciseResults, recordOverrides, allCompetitions, athleteProfile) { tj, ex, ov, comps, profile ->
+        combine(rawTripleJumpResultsRows, combine(allExerciseResultsRows, allExercisesRows) { results, catalog ->
+            results to catalog.associate { it.id to it.categoryName }
+        }, recordOverrides, allCompetitionsRows, athleteProfileRows) { tj, ex, ov, comps, profile ->
             val today = startOfDay(System.currentTimeMillis())
             val starts = comps.flatMap { it.datedAttempts(today) }
                 .map { it.value to it.date }.distinct()
             // рекорд из профиля — официальный старт, часто показанный до начала дневника: он тоже рекорд
-            RecordsEngine.build(tj, ex, ov, starts, profile?.customPbMeters?.let { it to profile?.customPbDate })
+            RecordsEngine.build(tj, ex.first, ov, starts, profile?.customPbMeters?.let { it to profile?.customPbDate }, ex.second)
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, AppSharing, emptyList())
 
-    private var knownBest: Map<String, Double>? = null
-
-    fun detectPersonalBest(records: List<RecordSummary>): RecordSummary? {
-        if (records.isEmpty()) return null
-        val previous = knownBest
-        val improved = RecordInsights.newRecord(previous, records)
-        knownBest = previous.orEmpty() + records.associate { record ->
-            val old = previous?.get(record.key)
-            val best = when {
-                old == null -> record.best
-                record.lowerIsBetter -> minOf(old, record.best)
-                else -> maxOf(old, record.best)
-            }
-            record.key to best
-        }
-        return improved
+    private val demoDiary = preferences.useDemoData
+    private val recordTracker = RecordTracker(preferences.readKnownBest(demoDiary)) {
+        preferences.writeKnownBest(demoDiary, it)
     }
+    fun detectPersonalBest(records: List<RecordSummary>) = recordTracker.observe(records)
 
     private val _hiddenRecords = MutableStateFlow(preferences.hiddenRecords)
 
@@ -490,7 +502,7 @@ class DiaryViewModel(
                 val year = cal[Calendar.YEAR]
                 fun yearOf(millis: Long): Int = Calendar.getInstance().apply { timeInMillis = millis }[Calendar.YEAR]
 
-                val trainingCount = trainings.count { !it.training.isSkipped && yearOf(it.training.date) == year }
+                val trainingCount = trainings.count { it.training.completed == true && yearOf(it.training.date) == year }
                 val competitionCount = competitions.count {
                     it.status != CompetitionStatus.SKIPPED && it.status != CompetitionStatus.CANCELLED && yearOf(it.date) == year
                 }
@@ -702,25 +714,19 @@ class DiaryViewModel(
         }
     }
 
-    /** Удаляет одно упражнение из сохранённой тренировки; рекорды пересчитываются автоматически. */
-    fun deleteExerciseResultEntry(result: ExerciseResult) {
-        viewModelScope.launch { repository.deleteExerciseResult(result) }
-    }
-
     /** Обновляет только одно выполнение упражнения в тренировке, не пересоздавая остальные записи. */
     fun updateExerciseResultEntry(existing: ExerciseResult, input: ExerciseResultInput) {
         viewModelScope.launch {
             repository.inTransaction {
                 val allExercises = repository.getAllExercises().first()
                 val byVariant = allExercises.firstOrNull { it.variantKey() == input.variantKey() }
+                if (byVariant != null && input.category != null && input.category != byVariant.categoryName) {
+                    repository.updateExercise(byVariant.copy(categoryName = input.category))
+                }
                 val exerciseId = byVariant?.id ?: run {
                     val created = Exercise(
                         name = input.exerciseName,
-                        categoryName = when {
-                            TripleJump.isExercise(input.exerciseName) -> TripleJump.CATEGORY
-                            input.runUp != null -> "Прыжковое упражнение"
-                            else -> "Пользовательские"
-                        },
+                        categoryName = input.catalogCategory(),
                         defaultUnit = input.unit,
                         isSingleLeg = input.isSingleLeg,
                         legSide = input.legSide,
@@ -805,12 +811,21 @@ class DiaryViewModel(
 
     val inventoryActions = InventoryActions(add = ::addInventory, update = ::updateInventory, delete = ::deleteInventory)
 
-    /** Новое упражнение в справочнике, если такого варианта (название + свойства) ещё нет. */
+    /** Повторное добавление варианта расширяет список видов без дубликата упражнения. */
     fun saveExerciseToDatabase(cfg: ExerciseConfig) {
         viewModelScope.launch {
             val key = cfg.variantKey()
-            if (repository.getAllExercises().first().none { it.variantKey() == key }) {
-                repository.insertExercise(applyConfig(Exercise(name = cfg.name), cfg))
+            repository.inTransaction {
+                val existing = repository.getAllExercises().first().find { it.variantKey() == key }
+                if (existing == null) {
+                    repository.insertExercise(applyConfig(Exercise(name = cfg.name), cfg))
+                } else {
+                    val kinds = (ExerciseKinds.split(existing.categoryName) + ExerciseKinds.split(cfg.category))
+                        .distinct().filterNot { it == ExerciseKinds.OTHER }
+                    if (kinds.isNotEmpty()) repository.updateExercise(
+                        existing.copy(categoryName = kinds.joinToString(ExerciseKinds.separator))
+                    )
+                }
             }
         }
     }
@@ -910,7 +925,18 @@ class DiaryViewModel(
 
     // --- CRUD: Training Sessions ---
     fun markTraining(id: Long, completed: Boolean?, skipped: Boolean) {
-        viewModelScope.launch { repository.markTraining(id, completed, skipped) }
+        val pressedAt = System.currentTimeMillis()
+        viewModelScope.launch {
+            repository.inTransaction {
+                val session = repository.sessionById(id) ?: return@inTransaction
+                if (completed == true && !skipped) {
+                    val minutes = session.minutesAtFinish(pressedAt) ?: return@inTransaction
+                    repository.updateTrainingSession(session.copy(durationMinutes = minutes, completed = true))
+                } else {
+                    repository.markTraining(id, completed, skipped)
+                }
+            }
+        }
     }
 
     fun addTrainingSession(
@@ -942,7 +968,7 @@ class DiaryViewModel(
                     )
                 )
 
-                insertExerciseResults(sessionId, date, exerciseInputs)
+                resultWriter.save(sessionId, date, exerciseInputs)
 
                 if (hopPhase != null || stepPhase != null || jumpPhase != null) {
                     val totalResult = (hopPhase ?: 0.0) + (stepPhase ?: 0.0) + (jumpPhase ?: 0.0)
@@ -963,7 +989,7 @@ class DiaryViewModel(
     }
 
     /**
-     * Перезаписывает упражнения тренировки. Удаление старых и вставка новых — одна транзакция:
+     * Обновляет состав и порядок упражнений вместе с тренировкой в одной транзакции:
      * раньше при сбое между шагами упражнения тренировки могли пропасть.
      */
     fun updateTrainingSessionWithExercises(
@@ -979,15 +1005,15 @@ class DiaryViewModel(
         viewModelScope.launch {
             repository.inTransaction {
                 // [date] — дата и время начала из окна тренировки
-                repository.getAllTrainingsWithExercises().first().find { it.training.id == sessionId }?.training?.let { s ->
+                val current = repository.sessionById(sessionId) ?: return@inTransaction
+                current.let { s ->
                     val newNotes = notes?.trim() ?: s.notes
                     if (date != s.date || newNotes != s.notes || durationMinutes != s.durationMinutes || completed != s.completed) {
                         repository.updateTrainingSession(s.copy(date = date, notes = newNotes, durationMinutes = durationMinutes, completed = completed))
                     }
                 }
                 val oldResults = repository.getResultsForTraining(sessionId).first()
-                oldResults.forEach { repository.deleteExerciseResult(it) }
-                insertExerciseResults(sessionId, date, exerciseInputs)
+                resultWriter.save(sessionId, date, exerciseInputs, oldResults)
             }
         }
     }
@@ -1001,8 +1027,11 @@ class DiaryViewModel(
             repository.inTransaction {
                 val row = repository.getAllTrainingsWithExercises().first().firstOrNull { it.training.id == id }
                     ?: return@inTransaction
+                if (row.blocksMove(day, System.currentTimeMillis())) return@inTransaction
                 val date = keepTimeOfDay(row.training.date, day)
                 repository.updateTrainingSession(row.training.copy(date = date,
+                    completed = if (date > System.currentTimeMillis()) false else row.training.completed,
+                    isSkipped = row.training.isSkipped && (row.exerciseResults.isEmpty() || date <= System.currentTimeMillis()),
                     skipReason = reason ?: row.training.skipReason))
                 row.exerciseResults.forEach { repository.updateExerciseResult(it.copy(date = date)) }
             }
@@ -1030,10 +1059,14 @@ class DiaryViewModel(
         if (from == to) return
         viewModelScope.launch {
             repository.inTransaction {
-                repository.getAllTrainingsWithExercises().first()
+                val moving = repository.getAllTrainingsWithExercises().first()
                     .filter { startOfDay(it.training.date) == from }
-                    .forEach { t ->
-                        repository.updateTrainingSession(t.training.copy(date = keepTimeOfDay(t.training.date, to)))
+                if (moving.any { it.blocksMove(to, System.currentTimeMillis()) }) return@inTransaction
+                moving.forEach { t ->
+                        val moved = keepTimeOfDay(t.training.date, to)
+                        repository.updateTrainingSession(t.training.copy(date = moved,
+                            completed = if (moved > System.currentTimeMillis()) false else t.training.completed,
+                            isSkipped = t.training.isSkipped && (t.exerciseResults.isEmpty() || moved <= System.currentTimeMillis())))
                         t.exerciseResults.forEach { r -> repository.updateExerciseResult(r.copy(date = keepTimeOfDay(r.date, to))) }
                     }
             }
@@ -1042,70 +1075,6 @@ class DiaryViewModel(
 
     /** Новая дата [day] с тем же временем суток, что у [original]. */
     private fun keepTimeOfDay(original: Long, day: Long): Long = startOfDay(day) + (original - startOfDay(original))
-
-    /** Сохраняет упражнения тренировки; упражнения, которых нет в справочнике, добавляются в него. */
-    private suspend fun insertExerciseResults(sessionId: Long, date: Long, inputs: List<ExerciseResultInput>) {
-        val all = repository.getAllExercises().first()
-        val byId = all.associateBy { it.id }
-        val byVariant = all.associateByTo(HashMap()) { it.variantKey() }
-        inputs.forEach { input ->
-            val key = input.variantKey()
-            // сначала то же упражнение справочника, если его вариант не менялся; иначе — по названию и свойствам
-            val exId = byId[input.exerciseId]?.takeIf { it.variantKey() == key }?.id ?: byVariant[key]?.id ?: run {
-                val created = Exercise(
-                    name = input.exerciseName,
-                    categoryName = when {
-                        TripleJump.isExercise(input.exerciseName) -> TripleJump.CATEGORY
-                        input.runUp != null -> "Прыжковое упражнение"
-                        else -> "Пользовательские"
-                    },
-                    defaultUnit = input.unit,
-                    isSingleLeg = input.isSingleLeg, legSide = input.legSide, inventoryName = input.inventoryName,
-                    inventoryUnit = input.inventoryUnit, inventoryValue = input.inventoryValue, inSpikes = input.inSpikes,
-                    titleLayout = input.titleLayout
-                )
-                val id = repository.insertExercise(created)
-                byVariant[key] = created.copy(id = id)
-                id
-            }
-            val hasInventory = !input.inventoryName.isNullOrBlank()
-            // у штанги и других нагружаемых снарядов вес снаряда = результат
-            val loaded = hasInventory && RecordsEngine.isLoadedImplement(input.inventoryUnit, input.unit)
-            repository.insertExerciseResult(
-                ExerciseResult(
-                    exerciseId = exId,
-                    exerciseName = input.exerciseName,
-                    trainingSessionId = sessionId,
-                    date = date,
-                    result = input.result,
-                    resultUnit = input.unit,
-                    sets = input.sets,
-                    reps = input.reps,
-                    setResultsJson = input.setResults.takeIf { it.isNotEmpty() }?.joinToString(","),
-                    isSingleLeg = input.isSingleLeg,
-                    legSide = if (input.isSingleLeg) input.legSide else null,
-                    inventoryName = if (hasInventory) input.inventoryName else null,
-                    inventoryUnit = if (hasInventory) input.inventoryUnit else null,
-                    inventoryValue = when {
-                        !hasInventory -> null
-                        loaded -> input.result.takeIf { it > 0 }
-                        else -> input.inventoryValue
-                    },
-                    inSpikes = input.inSpikes,
-                    // у тройного разбег хранится с номером попытки (вместе с пустыми), чтобы совпадать с результатами
-                    runUpJson = input.runUp?.let { list ->
-                        if (TripleJump.isExercise(input.exerciseName)) list.takeIf { a -> a.any { !it.isEmpty } }?.let { RunUp.encodeAll(it) }
-                        else RunUp.encode(list)
-                    },
-                    titleLayout = input.titleLayout,
-                    repsPerSetJson = input.repsPerSet?.joinToString(","),
-                    isTimed = input.isTimed,
-                    notes = input.notes?.trim()?.takeIf { it.isNotEmpty() },
-                    attemptNotesJson = input.attemptNotes
-                )
-            )
-        }
-    }
 
     fun addSkippedDaySession(
         date: Long,
@@ -1126,9 +1095,23 @@ class DiaryViewModel(
         }
     }
 
-    fun deleteTrainingSession(session: TrainingSession) {
+    /** За время показа кнопки отмены запись могли изменить в редакторе. */
+    fun deleteIfUnchanged(snapshot: TrainingWithExercises, exercise: ExerciseResult? = null) {
+        val expected = savedTraining(snapshot.training.id) ?: return
+        if (expected.exerciseResults != snapshot.exerciseResults ||
+            expected.forDiary(System.currentTimeMillis()).training != snapshot.training) return
         viewModelScope.launch {
-            repository.deleteTrainingSession(session)
+            repository.inTransaction {
+                val current = repository.getTrainingWithExercises(expected.training.id).first()
+                    ?: return@inTransaction
+                if (current.training != expected.training ||
+                    current.exerciseResults.inSessionOrder() != expected.exerciseResults.inSessionOrder()) return@inTransaction
+                if (exercise == null || current.exerciseResults.size == 1) {
+                    repository.deleteTrainingSession(current.training)
+                } else if (exercise in current.exerciseResults) {
+                    repository.deleteExerciseResult(exercise)
+                }
+            }
         }
     }
 

@@ -3,6 +3,8 @@ package com.example.diarytripeljump.data
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,7 +49,7 @@ object DiaryBackup {
      * поэтому после успеха приложение перезапускается, а [applyPendingRestore] ставит копию на место.
      */
     suspend fun import(context: Context, source: Uri): ImportResult = withContext(Dispatchers.IO) {
-        val temp = File(context.cacheDir, "import.db")
+        val temp = File.createTempFile("diary_import_", ".db", context.cacheDir)
         try {
             context.contentResolver.openInputStream(source)?.use { input ->
                 temp.outputStream().use { input.copyTo(it) }
@@ -55,27 +57,69 @@ object DiaryBackup {
 
             validate(temp)?.let { return@withContext ImportResult.Error(it) }
 
-            temp.copyTo(pendingFile(context), overwrite = true)
+            // Проверяем всю цепочку миграций на отдельной копии до перезапуска.
+            val candidate = Room.databaseBuilder(context, TripleJumpDatabase::class.java, temp.absolutePath)
+                .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
+                .addMigrations(*TripleJumpDatabase.ALL_MIGRATIONS)
+                .build()
+            try {
+                val db = candidate.openHelper.writableDatabase
+                db.query("PRAGMA foreign_key_check").use { check(!it.moveToFirst()) { "Повреждены связи записей" } }
+            } finally {
+                candidate.close()
+            }
+            val pending = pendingFile(context)
+            val ready = File.createTempFile("verified_", ".db", context.filesDir)
+            try {
+                temp.copyTo(ready, overwrite = true)
+                android.system.Os.rename(ready.path, pending.path)
+            } finally {
+                ready.delete()
+            }
             ImportResult.Success
         } catch (e: Exception) {
             ImportResult.Error("Ошибка восстановления: ${e.message ?: e.javaClass.simpleName}")
         } finally {
-            temp.delete()
+            SQLiteDatabase.deleteDatabase(temp)
         }
     }
 
     /** Вызывается при старте до открытия базы. Текущая база сохраняется рядом как .bak на случай отката. */
-    fun applyPendingRestore(context: Context) {
+    fun applyPendingRestore(context: Context): Boolean {
         val pending = pendingFile(context)
-        if (!pending.exists()) return
+        if (!pending.exists()) return false
         val dbFile = context.getDatabasePath(TripleJumpDatabase.DATABASE_NAME)
         dbFile.parentFile?.mkdirs()
-        if (dbFile.exists()) dbFile.copyTo(File(dbFile.path + ".bak"), overwrite = true)
-        File(dbFile.path + "-journal").delete()
-        File(dbFile.path + "-wal").delete()
-        File(dbFile.path + "-shm").delete()
-        pending.copyTo(dbFile, overwrite = true)
-        pending.delete()
+        if (runCatching { validate(pending) }.getOrElse { "Повреждённая копия" } != null) return false
+        val incoming = File(dbFile.path + ".incoming")
+        val backup = File(dbFile.path + ".bak")
+        val saving = File(dbFile.path + ".bak.tmp")
+        try {
+            pending.copyTo(incoming, overwrite = true)
+            if (dbFile.exists()) {
+                // Дать SQLite завершить восстановление журнала до копирования.
+                SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE).use {
+                    it.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
+                        check(cursor.moveToFirst() && cursor.getInt(0) == 0)
+                    }
+                }
+                dbFile.copyTo(saving, overwrite = true)
+                android.system.Os.rename(saving.path, backup.path)
+            }
+            for (suffix in listOf("-journal", "-wal", "-shm")) {
+                val sidecar = File(dbFile.path + suffix)
+                check(!sidecar.exists() || sidecar.delete())
+            }
+            android.system.Os.rename(incoming.path, dbFile.path)
+            pending.delete()
+            return true
+        } catch (failure: Exception) {
+            android.util.Log.e("DiaryBackup", "Не удалось применить копию", failure)
+            return false
+        } finally {
+            incoming.delete()
+            saving.delete()
+        }
     }
 
     /** null — файл годится; иначе текст ошибки для пользователя. */
@@ -85,6 +129,10 @@ object DiaryBackup {
         if (read != header.size || !header.contentEquals(SQLITE_HEADER)) return "Это не файл резервной копии дневника"
 
         return SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            val valid = db.rawQuery("PRAGMA quick_check", null).use {
+                it.moveToFirst() && it.getString(0) == "ok"
+            }
+            if (!valid) return "Файл базы данных повреждён"
             val version = db.version
             val hasTables = db.rawQuery(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('training_sessions','exercise_results','triple_jump_results')",

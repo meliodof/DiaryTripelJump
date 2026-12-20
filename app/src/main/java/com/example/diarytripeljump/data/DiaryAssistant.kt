@@ -148,7 +148,7 @@ object DiaryAssistant {
         val to = input.now + 1
         val from = input.now - days * DAY
         val inRange = input.trainings.filter { it.training.date in from until to }
-        val done = inRange.filter { !it.training.isSkipped }
+        val done = inRange.filter { it.training.phaseAt(input.now) == TrainingPhase.DONE }
         val skipped = inRange.count { countsAsSkip(it) }
         val minutes = done.sumOf { it.training.durationMinutes ?: 0 }
         val volume = PrepAnalysis.volume(input.trainings, from, to)
@@ -248,8 +248,8 @@ object DiaryAssistant {
         val now = input.now
         val week = PrepAnalysis.volume(input.trainings, now - 7 * DAY, now + 1)
         val before = (1..3).map { w -> PrepAnalysis.volume(input.trainings, now - (w + 1) * 7 * DAY, now - w * 7 * DAY) }
-        val minutesWeek = input.trainings.filter { !it.training.isSkipped && it.training.date in (now - 7 * DAY)..now }.sumOf { it.training.durationMinutes ?: 0 }
-        val minutesMonth = input.trainings.filter { !it.training.isSkipped && it.training.date in (now - 28 * DAY)..now }.sumOf { it.training.durationMinutes ?: 0 } / 4.0
+        val minutesWeek = input.trainings.filter { it.training.phaseAt(now) == TrainingPhase.DONE && it.training.date in (now - 7 * DAY)..now }.sumOf { it.training.durationMinutes ?: 0 }
+        val minutesMonth = input.trainings.filter { it.training.phaseAt(now) == TrainingPhase.DONE && it.training.date in (now - 28 * DAY)..now }.sumOf { it.training.durationMinutes ?: 0 } / 4.0
         val sb = StringBuilder()
         if (week == 0 && minutesWeek == 0) sb.append("За неделю тренировок с объёмом нет. ")
         else {

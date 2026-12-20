@@ -26,8 +26,14 @@ class CustomPaletteTest {
 
     @Test
     fun paleColor_becomesReadable() {
-        assertTrue(contrast(readableOn(Color(0xFFFFF59D), Color.White), Color.White) >= 3f)
-        assertTrue(contrast(readableOn(Color(0xFF1A237E), Color(0xFF171922)), Color(0xFF171922)) >= 3f)
+        assertTrue(contrast(readableOn(Color(0xFFFFF59D), Color.White), Color.White) >= 4.5f)
+        assertTrue(contrast(readableOn(Color(0xFF1A237E), Color(0xFF171922)), Color(0xFF171922)) >= 4.5f)
+    }
+
+    @Test
+    fun middleGrayNeedsDarkText() {
+        val gray = Color(0xFF888888)
+        assertTrue(contrast(readableOn(gray, gray), gray) >= 4.5f)
     }
 
     @Test

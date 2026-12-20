@@ -25,6 +25,11 @@ object RecordInsights {
         return points.filter { it.date >= from }
     }
 
+    fun dailyBest(points: List<RecordPoint>, lowerIsBetter: Boolean): List<RecordPoint> =
+        points.groupBy { startOfDay(it.date) }.toSortedMap().values.map { day ->
+            if (lowerIsBetter) day.minBy { it.value } else day.maxBy { it.value }
+        }
+
     fun seasonBest(points: List<RecordPoint>, lowerIsBetter: Boolean, now: Long = System.currentTimeMillis()): Double? {
         val season = points.filter { yearOf(it.date) == yearOf(now) }.map { it.value }
         return if (lowerIsBetter) season.minOrNull() else season.maxOrNull()

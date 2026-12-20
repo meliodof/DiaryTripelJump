@@ -508,3 +508,13 @@ data class SeasonStats(
     val averageTripleJump: Double?,
     val favoriteExercisesStats: String? = null
 )
+
+@Entity(
+    tableName = "exercise_kinds",
+    primaryKeys = ["exerciseId", "kind"],
+    foreignKeys = [ForeignKey(
+        entity = Exercise::class, parentColumns = ["id"], childColumns = ["exerciseId"],
+        onDelete = ForeignKey.CASCADE
+    )]
+)
+data class ExerciseKindLink(val exerciseId: Long, val kind: String, val position: Int)

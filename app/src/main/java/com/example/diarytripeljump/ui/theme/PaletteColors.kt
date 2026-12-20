@@ -14,8 +14,8 @@ fun contrast(a: Color, b: Color): Float {
 }
 
 /** Цвет сдвигается к чёрному или белому, пока не станет читаемым на [background]. */
-fun readableOn(color: Color, background: Color, minContrast: Float = 3f): Color {
-    val target = if (background.luminance() > 0.5f) Color.Black else Color.White
+fun readableOn(color: Color, background: Color, minContrast: Float = 4.5f): Color {
+    val target = textOn(background)
     var result = color
     var step = 0
     while (contrast(result, background) < minContrast && step < 10) {
@@ -25,7 +25,13 @@ fun readableOn(color: Color, background: Color, minContrast: Float = 3f): Color 
     return result
 }
 
-private fun textOn(color: Color): Color = if (color.luminance() > 0.4f) Color(0xFF14151A) else Color.White
+private fun textOn(color: Color): Color =
+    if (contrast(Color.Black, color) >= contrast(Color.White, color)) Color.Black else Color.White
+
+internal fun ColorScheme.withReadableAccents(): ColorScheme {
+    val foreground = readableOn(primary, surfaceContainerHighest)
+    return copy(primary = foreground, onPrimary = textOn(foreground))
+}
 
 /** Подставляет цвета пользователя в базовую схему: подложки, текст и фон считаются сами. */
 fun ColorScheme.withPalette(palette: CustomPalette, dark: Boolean): ColorScheme {

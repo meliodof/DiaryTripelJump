@@ -17,6 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TrainingSession::class,
         CustomExerciseCategory::class,
         Exercise::class,
+        ExerciseKindLink::class,
         ExerciseResult::class,
         TrainingJumpResult::class,
         PreparationPeriod::class,
@@ -316,16 +317,33 @@ abstract class TripleJumpDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_30_31 = object : Migration(30, 31) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `exercise_kinds` (`exerciseId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `position` INTEGER NOT NULL, PRIMARY KEY(`exerciseId`, `kind`), FOREIGN KEY(`exerciseId`) REFERENCES `exercises`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+                db.query("SELECT id, name, categoryName, inventoryName FROM exercises").use { rows ->
+                    while (rows.moveToNext()) {
+                        val exercise = Exercise(id = rows.getLong(0), name = rows.getString(1),
+                            categoryName = rows.getString(2), inventoryName = rows.getString(3))
+                        val kinds = ExerciseKinds.split(ExerciseKinds.display(exercise))
+                        kinds.forEachIndexed { index, kind ->
+                            db.execSQL("INSERT INTO exercise_kinds(exerciseId, kind, position) VALUES (?, ?, ?)",
+                                arrayOf<Any>(exercise.id, kind, index))
+                        }
+                    }
+                }
+            }
+        }
+
         internal val ALL_MIGRATIONS = arrayOf(
             MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17,
             MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24,
-            MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30
+            MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31
         )
 
         const val DATABASE_NAME = "triple_jump_database"
 
         // Уже выпущенную версию не меняем: любое изменение схемы — новая версия и новая миграция
-        const val CURRENT_VERSION = 30
+        const val CURRENT_VERSION = 31
 
         /** Самая старая версия, которую можно перенести без потери данных. */
         const val MIN_MIGRATABLE_VERSION = 11
@@ -344,9 +362,6 @@ abstract class TripleJumpDatabase : RoomDatabase() {
                 )
                     .setJournalMode(JournalMode.TRUNCATE)
                     .addMigrations(*ALL_MIGRATIONS)
-                    // Пересоздаётся только база самых ранних тестовых версий (до 11), где миграций нет.
-                    // Если для новой версии забыть миграцию, приложение упадёт, а не сотрёт дневник молча.
-                    .fallbackToDestructiveMigrationFrom(true, *(1 until MIN_MIGRATABLE_VERSION).toList().toIntArray())
                     .build()
                     .also { instances[name] = it }
             }

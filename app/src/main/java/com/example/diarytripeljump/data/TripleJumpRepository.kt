@@ -2,6 +2,7 @@ package com.example.diarytripeljump.data
 
 import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 class TripleJumpRepository(
     private val database: TripleJumpDatabase,
@@ -71,6 +72,7 @@ class TripleJumpRepository(
     fun getAllTrainingsWithExercises(): Flow<List<TrainingWithExercises>> = trainingSessionDao.getAllTrainingsWithExercises()
     fun getTrainingWithExercises(sessionId: Long): Flow<TrainingWithExercises?> = trainingSessionDao.getTrainingWithExercises(sessionId)
     suspend fun getTrainingCountBySeason(seasonStart: Long, seasonEnd: Long): Int = trainingSessionDao.getTrainingCountBySeason(seasonStart, seasonEnd)
+    suspend fun sessionById(id: Long) = trainingSessionDao.sessionById(id)
     suspend fun markTraining(id: Long, completed: Boolean?, skipped: Boolean) = trainingSessionDao.mark(id, completed, skipped)
     suspend fun insertTrainingSession(session: TrainingSession): Long = trainingSessionDao.insert(session)
     suspend fun updateTrainingSession(session: TrainingSession) = trainingSessionDao.update(session)
@@ -82,9 +84,31 @@ class TripleJumpRepository(
     suspend fun deleteCustomCategory(category: CustomExerciseCategory) = customExerciseCategoryDao.delete(category)
 
     // Exercises
-    fun getAllExercises(): Flow<List<Exercise>> = exerciseDao.getAllExercises()
-    suspend fun insertExercise(exercise: Exercise): Long = exerciseDao.insert(exercise)
-    suspend fun updateExercise(exercise: Exercise) = exerciseDao.update(exercise)
+    fun getAllExercises(): Flow<List<Exercise>> = exerciseDao.catalog().map { rows ->
+        rows.map { row ->
+            val labels = row.kinds.sortedBy { it.position }.joinToString(ExerciseKinds.separator) { it.kind }
+            row.exercise.copy(categoryName = labels.ifBlank { ExerciseKinds.display(row.exercise) })
+        }
+    }
+
+    private suspend fun saveKinds(id: Long, kinds: List<String>) {
+        exerciseDao.clearKinds(id)
+        exerciseDao.insertKinds(kinds.mapIndexed { index, kind -> ExerciseKindLink(id, kind, index) })
+    }
+
+    suspend fun insertExercise(exercise: Exercise): Long = inTransaction {
+        val kinds = ExerciseKinds.split(exercise.categoryName)
+        val id = exerciseDao.insert(exercise.copy(categoryName = kinds.firstOrNull()))
+        saveKinds(id, kinds)
+        id
+    }
+
+    suspend fun updateExercise(exercise: Exercise) = inTransaction {
+        val kinds = ExerciseKinds.split(exercise.categoryName)
+        exerciseDao.update(exercise.copy(categoryName = kinds.firstOrNull()))
+        saveKinds(exercise.id, kinds)
+    }
+
     suspend fun deleteExercise(exercise: Exercise) = exerciseDao.delete(exercise)
     suspend fun deleteExercisesByName(name: String) = exerciseDao.deleteByName(name)
     suspend fun setExerciseFavorite(name: String, favorite: Boolean) = exerciseDao.setFavoriteByName(name, favorite)
@@ -103,6 +127,7 @@ class TripleJumpRepository(
 
     // Exercise Results
     fun getFavoriteExerciseResults(): Flow<List<ExerciseResultWithExercise>> = exerciseResultDao.getFavoriteExerciseResults()
+    fun getStandaloneResults() = exerciseResultDao.getStandaloneResults()
     fun getAllExerciseResults(): Flow<List<ExerciseResult>> = exerciseResultDao.getAllExerciseResults()
     fun getResultsForExercise(exerciseId: Long): Flow<List<ExerciseResult>> = exerciseResultDao.getResultsForExercise(exerciseId)
     fun getResultsForTraining(sessionId: Long): Flow<List<ExerciseResult>> = exerciseResultDao.getResultsForTraining(sessionId)

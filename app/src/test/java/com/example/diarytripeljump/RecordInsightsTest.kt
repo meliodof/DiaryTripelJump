@@ -89,4 +89,23 @@ class RecordInsightsTest {
         assertNull(RecordInsights.newRecord(mapOf("k" to 14.0), listOf(record(15.0, anti = true))))
         assertNull(RecordInsights.newRecord(mapOf("k" to 14.0), listOf(record(15.0, edited = true))))
     }
+
+    @Test fun correctedRecordResetsThresholdWithoutRepeatingCongratulations() {
+        var saved = mapOf("k" to 20.0)
+        val tracker = com.example.diarytripeljump.data.RecordTracker(saved) { saved = it }
+        assertNull(tracker.observe(listOf(record(20.0))))
+        assertNull(tracker.observe(listOf(record(14.0))))
+        assertNotNull(tracker.observe(listOf(record(15.0))))
+        assertNull(tracker.observe(listOf(record(15.0))))
+        val restarted = com.example.diarytripeljump.data.RecordTracker(saved) { saved = it }
+        assertNull(restarted.observe(listOf(record(15.0))))
+        assertNotNull(restarted.observe(listOf(record(15.1))))
+    }
+
+    @Test fun dailyBestUsesLocalDayAndDirection() {
+        val first = date(2026)
+        val results = listOf(point(12.0, first + day), point(10.0, first), point(11.0, first + 1))
+        assertEquals(listOf(11.0, 12.0), RecordInsights.dailyBest(results, false).map { it.value })
+        assertEquals(listOf(10.0, 12.0), RecordInsights.dailyBest(results, true).map { it.value })
+    }
 }

@@ -70,7 +70,7 @@ object PrepAnalysis {
 
     /** Объём за период: повторения во всех подходах (при работе на время — подходы, у разбега — попытки). */
     fun volume(trainings: List<TrainingWithExercises>, from: Long, to: Long): Int =
-        trainings.filter { !it.training.isSkipped && it.training.date >= from && it.training.date < to }
+        trainings.filter { it.training.date in from until to && it.training.phaseAt(to - 1) == TrainingPhase.DONE }
             .sumOf { t ->
                 t.exerciseResults.sumOf { r ->
                     val sets = (r.sets ?: 1).coerceAtLeast(1)
@@ -107,7 +107,7 @@ object PrepAnalysis {
         val from = to - weeks * 7 * DAY
         val part = ((to - from) / 3).coerceAtLeast(7 * DAY)
         val inPeriod = trainings.filter { it.training.date in from until to }
-        val done = inPeriod.filter { !it.training.isSkipped }
+        val done = inPeriod.filter { it.training.phaseAt(to - 1) == TrainingPhase.DONE }
         val shots = runUpShots(trainings, competitions).filter { it.date in from until to }
         val metrics = series.filter { it.group != SeriesGroup.START && it.group != SeriesGroup.TRAINING }.mapNotNull { s ->
             val samples = s.samples.filter { it.date in from until to && it.values.isNotEmpty() }

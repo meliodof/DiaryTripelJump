@@ -74,8 +74,15 @@ fun Competition.datedAttempts(today: Long): List<CompetitionAttempt> {
         !TripleJump.isClassicCompetitionEvent(eventType)) return emptyList()
     fun stage(raw: String?, day: Long, qualification: Boolean): List<CompetitionAttempt> {
         if (startOfDay(day) > today) return emptyList()
-        return raw.orEmpty().split(",").mapIndexedNotNull { i, token ->
-            token.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }?.let {
+        val text = raw.orEmpty().trim()
+        // Старые записи разделяли попытки точкой с запятой и использовали десятичную запятую.
+        val tokens = when {
+            ';' in text -> text.split(';')
+            Regex("[0-9]+,[0-9]{1,2}").matches(text) -> listOf(text)
+            else -> text.split(',')
+        }
+        return tokens.mapIndexedNotNull { i, token ->
+            token.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }?.let {
                 CompetitionAttempt(day, it, i, qualification)
             }
         }

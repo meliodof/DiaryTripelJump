@@ -15,7 +15,7 @@ class OverviewTest {
         val id = nextId++
         val date = now - daysAgo * day
         return TrainingWithExercises(
-            TrainingSession(id = id, date = date, isSkipped = skipped),
+            TrainingSession(id = id, date = date, isSkipped = skipped, completed = !skipped),
             results.map { it.copy(trainingSessionId = id, date = date) }
         )
     }

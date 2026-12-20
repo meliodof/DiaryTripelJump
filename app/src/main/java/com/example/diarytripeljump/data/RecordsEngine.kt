@@ -101,14 +101,8 @@ object RecordsEngine {
             Regex("\\d+\\s*м").containsMatchIn(n)
     }
 
-    fun inferCategory(name: String): String {
-        val n = name.lowercase()
-        return when {
-            n.contains("бег") || n.contains("30 м") || n.contains("спринт") -> "Беговые"
-            n.contains("присед") || n.contains("штанг") || n.contains("жим") || n.contains("тяга") -> "Силовые"
-            else -> "Прыжковые"
-        }
-    }
+    fun inferCategory(name: String): String =
+        ExerciseKinds.suggest(name).joinToString(ExerciseKinds.separator).ifBlank { ExerciseKinds.OTHER }
 
     /** Код ноги для ключа рекорда. */
     fun sideCode(isSingleLeg: Boolean, legSide: String?): String =
@@ -236,7 +230,8 @@ object RecordsEngine {
         /** Лучшие результаты стартов в тройном прыжке (значение и дата): обновляют антирекорд дисциплины. */
         startResults: List<Pair<Double, Long>> = emptyList(),
         /** Рекорд в тройном из профиля (официальный старт) и его дата; null вместо даты — до начала дневника. */
-        profilePb: Pair<Double, Long?>? = null
+        profilePb: Pair<Double, Long?>? = null,
+        exerciseCategories: Map<Long, String?> = emptyMap()
     ): List<RecordSummary> {
         data class Group(
             val key: String,
@@ -279,7 +274,7 @@ object RecordsEngine {
             g.samples.add(
                 Sample(
                     date = res.date, value = value, tjId = null, isIndoor = false, weather = null,
-                    inventory = inv, level = null, category = inferCategory(name), isCompetition = false,
+                    inventory = inv, level = null, category = exerciseCategories[res.exerciseId] ?: inferCategory(name), isCompetition = false,
                     invName = res.inventoryName, invUnit = res.inventoryUnit, invValue = res.inventoryValue
                 )
             )

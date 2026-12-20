@@ -1236,7 +1236,7 @@ fun PeriodTotalsScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                     val days = summary.activeDays
                     Text(if (completed == 0) "За этот период нет тренировок с отметкой о выполнении."
                         else "Выполнено $completed ${pluralRu(completed, "занятие", "занятия", "занятий")} за $days ${pluralRu(days, "день", "дня", "дней")}.")
-                    Text("Пропусков: ${summary.skipped}. Запланировано в прошедшей части периода: ${summary.planned}. Без отметки: ${summary.unmarked}.")
+                    Text("Пропусков: ${summary.skipped}. Запланировано в прошедшей части периода: ${summary.planned}. Сейчас идут: ${summary.unmarked}.")
                 }
             }
             item {

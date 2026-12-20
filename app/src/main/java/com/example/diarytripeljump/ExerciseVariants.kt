@@ -99,6 +99,7 @@ val ExerciseConfig.isRunUp: Boolean get() = RunUp.isExercise(name) || TripleJump
 /** Выполнение упражнения из справочника в форме тренировки. */
 fun Exercise.toInput(): ExerciseResultInput = ExerciseResultInput(
     exerciseId = id,
+    category = categoryName,
     exerciseName = name,
     result = 0.0,
     unit = defaultUnit,
@@ -121,6 +122,7 @@ fun TripleVariant.toInput(): ExerciseResultInput = ExerciseResultInput(
 /** Новое выполнение по параметрам из конструктора; [exerciseId] = 0 — упражнение найдётся по варианту при сохранении. */
 fun ExerciseConfig.toInput(exerciseId: Long = 0): ExerciseResultInput = ExerciseResultInput(
     exerciseId = exerciseId,
+    category = category,
     exerciseName = name,
     result = 0.0,
     unit = unit,
@@ -138,7 +140,7 @@ fun ExerciseConfig.toInput(exerciseId: Long = 0): ExerciseResultInput = Exercise
 /** Упражнение справочника как конфигурация конструктора. */
 fun Exercise.toConfig(): ExerciseConfig = ExerciseConfig(
     name = name,
-    category = categoryName ?: "Силовое упражнение",
+    category = categoryName ?: com.example.diarytripeljump.data.ExerciseKinds.OTHER,
     isSingleLeg = isSingleLeg,
     legSide = legSide,
     inventoryName = inventoryName,
@@ -166,6 +168,7 @@ fun ExerciseResultInput.toConfig(category: String): ExerciseConfig = ExerciseCon
 /** Выполнение с параметрами из конструктора; результаты попыток сохраняются. */
 fun ExerciseResultInput.withConfig(cfg: ExerciseConfig, exerciseId: Long = this.exerciseId): ExerciseResultInput = copy(
     exerciseId = exerciseId,
+    category = cfg.category,
     exerciseName = cfg.name,
     unit = cfg.unit,
     isSingleLeg = cfg.isSingleLeg,

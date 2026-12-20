@@ -299,4 +299,22 @@ class MigrationTest {
             assertTrue(c.isNull(1))
         }
     }
+
+    @Test fun migrate30To31PreservesKindOrderAndCorrectsHurdleDrill() {
+        helper.createDatabase(dbName, 30).apply {
+            execSQL("""INSERT INTO exercises
+                (id, name, categoryName, categoryColorHex, defaultUnit, isSingleLeg, isFavorite, inSpikes)
+                VALUES (1, 'Прыжки через барьеры через шаг', 'Силовое упражнение', '#112233', 'M', 0, 0, 0),
+                       (2, 'Прыжки', 'Виды: Силовое упражнение · Прыжковое упражнение', '#112233', 'M', 0, 1, 0)""")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(dbName, 31, true, *TripleJumpDatabase.ALL_MIGRATIONS)
+        db.query("SELECT kind FROM exercise_kinds ORDER BY exerciseId, position").use { cursor ->
+            val kinds = mutableListOf<String>()
+            while (cursor.moveToNext()) kinds.add(cursor.getString(0))
+            assertEquals(listOf("Прыжковое упражнение", "Упражнение на технику тройного прыжка",
+                "Силовое упражнение", "Прыжковое упражнение"), kinds)
+        }
+        db.close()
+    }
 }

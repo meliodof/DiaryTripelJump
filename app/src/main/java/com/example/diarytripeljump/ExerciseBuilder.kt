@@ -1,5 +1,6 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.data.ExerciseKinds
 import com.example.diarytripeljump.ui.components.ExpandableTextField
 import com.example.diarytripeljump.ui.components.coachTarget
 import com.example.diarytripeljump.data.HelpTopic
@@ -48,7 +49,6 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -100,13 +100,7 @@ private enum class BuilderBlock(val label: String, val hint: String, val icon: I
     SINGLE_LEG("Одна нога", "левая или правая", Icons.AutoMirrored.Filled.DirectionsWalk)
 }
 
-internal val EXERCISE_CATEGORIES = listOf(
-    "Беговое упражнение",
-    "Упражнение на технику тройного прыжка",
-    "Силовое упражнение",
-    "Прыжковое упражнение",
-    "Упражнение ОФП"
-)
+internal val EXERCISE_CATEGORIES = ExerciseKinds.options
 
 /**
  * Конструктор упражнения: название + блоки «Шиповки», «Инвентарь», «Одна нога».
@@ -129,7 +123,7 @@ fun ExerciseEditorDialog(
     val density = LocalDensity.current
     val start = initialConfig ?: initial?.let {
         ExerciseConfig(
-            name = it.name, category = it.categoryName ?: "Силовое упражнение", isSingleLeg = it.isSingleLeg,
+            name = it.name, category = it.categoryName ?: ExerciseKinds.OTHER, isSingleLeg = it.isSingleLeg,
             legSide = it.legSide, inventoryName = it.inventoryName, inventoryUnit = it.inventoryUnit,
             inventoryValue = it.inventoryValue, inSpikes = it.inSpikes, unit = it.defaultUnit, titleLayout = it.titleLayout
         )
@@ -139,7 +133,7 @@ fun ExerciseEditorDialog(
     val startSplit = remember { splitName(start?.name.orEmpty(), start?.titleLayout) }
     var name by remember { mutableStateOf(startSplit.first) }
     var nameAfter by remember { mutableStateOf(startSplit.second) }
-    var category by remember { mutableStateOf(start?.category ?: initialCategory ?: "Силовое упражнение") }
+    var chosenKinds by remember { mutableStateOf(start?.category?.let(ExerciseKinds::split)) }
     var unit by remember { mutableStateOf(start?.unit ?: ResultUnit.KG) }
     // пока единицу не выбрали вручную, она подсказывается по названию (бег — секунды, присед — кг…)
     var unitTouched by remember { mutableStateOf(start != null) }
@@ -221,6 +215,9 @@ fun ExerciseEditorDialog(
     val canSave = name.isNotBlank() && !inventoryMissing && inventoryValueError == null
     val fields = inventoryFields()
     val inventoryText = RecordsEngine.variantInventory(fields.name, fields.unit, fields.value, unit)
+    val suggestedKinds = ExerciseKinds.suggest(joinName(name, nameAfter), fields.name)
+    val kinds = chosenKinds ?: (listOfNotNull(initialCategory) + suggestedKinds).distinct()
+    val category = kinds.joinToString(ExerciseKinds.separator).ifBlank { ExerciseKinds.OTHER }
     val anyBlock = inSpikes || singleLeg || hasInventory
     // продолжение имеет смысл, только когда есть свойства, после которых оно идёт
     val tail = if (anyBlock) nameAfter.trim() else ""
@@ -289,29 +286,9 @@ fun ExerciseEditorDialog(
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
-                        ExpandableTextField(
-                            value = name,
-                            onValueChange = {
-                                name = it
-                                if (!unitTouched) unit = getInferredUnitForExercise(it, unit)
-                            },
-                            label = { Text("Название") },
-                            placeholder = { Text("Например, прыжки через барьеры") },
-                            isError = showErrors && name.isBlank(),
-                            supportingText = if (showErrors && name.isBlank()) {
-                                { Text("Введите название") }
-                            } else null,
-                            singleLine = false,
-                            maxLines = 3,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                            textStyle = MaterialTheme.typography.titleMedium,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().coachTarget("builder.name")
-                        )
-
                         // --- Поле упражнения: сюда перетаскиваются блоки ---
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            BuilderLabel("Упражнение")
+                            BuilderLabel("Название упражнения")
                             val zoneBorder by animateColorAsState(
                                 targetValue = when {
                                     overZone -> cs.primary
@@ -324,7 +301,7 @@ fun ExerciseEditorDialog(
                                 targetValue = if (overZone) cs.primaryContainer.copy(alpha = 0.5f) else cs.surfaceContainerLow,
                                 label = "zoneFill"
                             )
-                            FlowRow(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .coachTarget("builder.zone")
@@ -344,38 +321,53 @@ fun ExerciseEditorDialog(
                                     }
                                     .animateContentSize()
                                     .padding(12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                itemVerticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Surface(shape = RoundedCornerShape(10.dp), color = cs.primary) {
-                                    Text(
-                                        text = name.trim().ifBlank { "Название" },
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = cs.onPrimary,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                    )
-                                }
-                                BuilderBlock.entries.filter { isAdded(it) }.forEach { b ->
-                                    Text("+", style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant)
-                                    InputChip(
-                                        selected = true,
-                                        onClick = { setAdded(b, false) },
-                                        label = {
-                                            Text(
-                                                when (b) {
-                                                    BuilderBlock.SPIKES -> "В шиповках"
-                                                    BuilderBlock.INVENTORY -> inventoryText ?: "Инвентарь"
-                                                    BuilderBlock.SINGLE_LEG -> RecordsEngine.legSuffix(true, legSide).trim()
-                                                        .replaceFirstChar { it.uppercase() }
-                                                }
+                                ExpandableTextField(
+                                    value = name,
+                                    onValueChange = {
+                                        name = it
+                                        if (!unitTouched) unit = getInferredUnitForExercise(it, unit)
+                                    },
+                                    label = { Text("Основа названия") },
+                                    placeholder = { Text("Например, прыжки") },
+                                    isError = showErrors && name.isBlank(),
+                                    supportingText = if (showErrors && name.isBlank()) {
+                                        { Text("Введите название") }
+                                    } else null,
+                                    singleLine = false,
+                                    maxLines = 3,
+                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                    textStyle = MaterialTheme.typography.titleMedium,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth().coachTarget("builder.name")
+                                )
+                                if (anyBlock) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        BuilderBlock.entries.filter { isAdded(it) }.forEach { b ->
+                                            InputChip(
+                                                selected = true,
+                                                onClick = { setAdded(b, false) },
+                                                label = {
+                                                    Text(
+                                                        when (b) {
+                                                            BuilderBlock.SPIKES -> "В шиповках"
+                                                            BuilderBlock.INVENTORY -> inventoryText ?: "Инвентарь"
+                                                            BuilderBlock.SINGLE_LEG -> RecordsEngine.legSuffix(true, legSide).trim()
+                                                                .replaceFirstChar { it.uppercase() }
+                                                        }
+                                                    )
+                                                },
+                                                leadingIcon = { Icon(b.icon, contentDescription = null, modifier = Modifier.size(InputChipDefaults.IconSize)) },
+                                                trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Убрать", modifier = Modifier.size(InputChipDefaults.IconSize)) }
                                             )
-                                        },
-                                        leadingIcon = { Icon(b.icon, contentDescription = null, modifier = Modifier.size(InputChipDefaults.IconSize)) },
-                                        trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Убрать", modifier = Modifier.size(InputChipDefaults.IconSize)) }
-                                    )
+                                        }
+                                    }
                                 }
-                                if (BuilderBlock.entries.none { isAdded(it) }) {
+                                if (!anyBlock) {
                                     Text(
                                         text = if (dragBlock != null) "Отпустите здесь" else "Перетащите сюда блоки снизу",
                                         style = MaterialTheme.typography.bodySmall,
@@ -383,16 +375,23 @@ fun ExerciseEditorDialog(
                                     )
                                 } else {
                                     // название можно продолжить после свойств: «… в шиповках с разбега»
-                                    Text("+", style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant)
                                     ExpandableTextField(
                                         value = nameAfter,
                                         onValueChange = { nameAfter = it },
-                                        placeholder = { Text("дальше в названии…") },
+                                        label = { Text("Продолжение названия") },
+                                        placeholder = { Text("Например, с разбега") },
                                         singleLine = false,
                                         maxLines = 3,
                                         textStyle = MaterialTheme.typography.labelLarge,
                                         shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.widthIn(min = 160.dp).coachTarget("builder.after")
+                                        modifier = Modifier.fillMaxWidth().coachTarget("builder.after")
+                                    )
+                                    HorizontalDivider(color = cs.outlineVariant)
+                                    BuilderLabel("В тренировках и рекордах")
+                                    Text(
+                                        styledTitle(preview, name.trim().ifBlank { "Название" }),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = cs.onSurface
                                     )
                                 }
                             }
@@ -581,18 +580,19 @@ fun ExerciseEditorDialog(
 
                         // --- Вид упражнения ---
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            BuilderLabel("Вид")
+                            BuilderLabel("Виды упражнения")
+                            Text("Можно выбрать несколько. Цвет задаёт первый выбранный вид.", style = MaterialTheme.typography.bodySmall)
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 EXERCISE_CATEGORIES.forEach { cat ->
                                     FilterChip(
-                                        selected = category == cat,
+                                        selected = cat in kinds,
                                         onClick = {
-                                            category = cat
+                                            chosenKinds = if (cat in kinds) kinds - cat else kinds.filter { it in EXERCISE_CATEGORIES } + cat
                                             // силовые измеряются весом — подставляем кг, если единицу ещё не выбирали
-                                            if (!unitTouched && cat == "Силовое упражнение") unit = ResultUnit.KG
+                                            if (cat !in kinds && !unitTouched && cat == "Силовое упражнение") unit = ResultUnit.KG
                                         },
                                         label = { Text(cat.removeSuffix(" упражнение").removePrefix("Упражнение ").replaceFirstChar { it.uppercase() }) }
                                     )
@@ -627,13 +627,6 @@ fun ExerciseEditorDialog(
                             }
                         }
 
-                        HorizontalDivider(color = cs.outlineVariant)
-
-                        // --- Как будет выглядеть ---
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            BuilderLabel("В тренировках и рекордах")
-                            Text(styledTitle(preview, name.trim().ifBlank { "Название" }), style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
-                        }
                         Spacer(Modifier.size(24.dp))
                     }
                 }

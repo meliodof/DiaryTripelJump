@@ -144,7 +144,7 @@ fun DiaryTripelJumpTheme(
     }
     val baseExtra = if (darkTheme) DarkExtraColors else LightExtraColors
     val colorScheme = remember(baseScheme, customPalette, darkTheme) {
-        customPalette?.let { baseScheme.withPalette(it, darkTheme) } ?: baseScheme
+        (customPalette?.let { baseScheme.withPalette(it, darkTheme) } ?: baseScheme).withReadableAccents()
     }
     val extraColors = remember(baseExtra, customPalette) {
         customPalette?.let { baseExtra.withPalette(it) } ?: baseExtra

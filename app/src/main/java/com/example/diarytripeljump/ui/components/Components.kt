@@ -237,16 +237,12 @@ fun StatTile(
                 Text(
                     text = value,
                     style = com.example.diarytripeljump.ui.theme.NumberLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = label,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -315,42 +311,49 @@ fun SegmentedControl(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = CircleShape,
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
-        Row(
-            modifier = Modifier.selectableGroup().padding(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            options.forEachIndexed { index, label ->
-                val selected = index == selectedIndex
-                val bg by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                    label = "segmentBg"
-                )
-                val fg by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    label = "segmentFg"
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(CircleShape)
-                        .background(bg)
-                        .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(index) })
-                        .heightIn(min = 48.dp)
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        style = if (options.size >= 3) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-                        color = fg,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+        androidx.compose.foundation.layout.BoxWithConstraints {
+            val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+            val perRow = (maxWidth.value / (88f * scale)).toInt().coerceAtLeast(1)
+            Column(Modifier.fillMaxWidth().selectableGroup().padding(4.dp)) {
+                options.indices.chunked(perRow).forEach { indices ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        indices.forEach { index ->
+                            val label = options[index]
+                            val selected = index == selectedIndex
+                            val bg by animateColorAsState(
+                                targetValue = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                label = "segmentBg"
+                            )
+                            val fg by animateColorAsState(
+                                targetValue = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                label = "segmentFg"
+                            )
+                            Box(
+                                modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(bg)
+                                .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(index) })
+                                .heightIn(min = 48.dp)
+                                .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = if (options.size >= 3) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                                    color = fg,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

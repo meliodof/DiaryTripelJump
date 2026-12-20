@@ -29,9 +29,11 @@ class TripleJumpApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         // Восстановление из резервной копии применяется до открытия базы
-        DiaryBackup.applyPendingRestore(this)
-
         preferences = AppPreferences(this)
+        if (DiaryBackup.applyPendingRestore(this)) {
+            preferences.hiddenRecords = emptyMap()
+            preferences.writeKnownBest(false, emptyMap())
+        }
         openDiary(preferences.useDemoData)
     }
 
@@ -45,31 +47,7 @@ class TripleJumpApplication : Application() {
             this,
             if (demo) TripleJumpDatabase.DEMO_DATABASE_NAME else TripleJumpDatabase.DATABASE_NAME
         )
-        repository = TripleJumpRepository(
-            database = database,
-            athleteProfileDao = database.athleteProfileDao(),
-            competitionDao = database.competitionDao(),
-            tripleJumpResultDao = database.tripleJumpResultDao(),
-            jumpAttemptDao = database.jumpAttemptDao(),
-            trainingSessionDao = database.trainingSessionDao(),
-            customExerciseCategoryDao = database.customExerciseCategoryDao(),
-            exerciseDao = database.exerciseDao(),
-            exerciseResultDao = database.exerciseResultDao(),
-            trainingJumpResultDao = database.trainingJumpResultDao(),
-            preparationPeriodDao = database.preparationPeriodDao(),
-            analyticsDao = database.analyticsDao(),
-            analyticsIndicatorDao = database.analyticsIndicatorDao(),
-            analyticsResultDao = database.analyticsResultDao(),
-            correctionHintDao = database.correctionHintDao(),
-            controlIndicatorDao = database.controlIndicatorDao(),
-            inventoryDao = database.inventoryDao(),
-            trainingPeriodDao = database.trainingPeriodDao(),
-            recordOverrideDao = database.recordOverrideDao(),
-            exerciseComplexDao = database.exerciseComplexDao(),
-            exerciseGoalDao = database.exerciseGoalDao(),
-            runUpMeasurementDao = database.runUpMeasurementDao(),
-            bodyMeasurementDao = database.bodyMeasurementDao()
-        )
+        repository = diaryRepository(database)
         if (demo) {
             val seed = SeedDatabase(repository)
             val db = database
@@ -98,3 +76,29 @@ class TripleJumpApplication : Application() {
         }
     }
 }
+
+internal fun diaryRepository(database: TripleJumpDatabase) = TripleJumpRepository(
+    database = database,
+    athleteProfileDao = database.athleteProfileDao(),
+    competitionDao = database.competitionDao(),
+    tripleJumpResultDao = database.tripleJumpResultDao(),
+    jumpAttemptDao = database.jumpAttemptDao(),
+    trainingSessionDao = database.trainingSessionDao(),
+    customExerciseCategoryDao = database.customExerciseCategoryDao(),
+    exerciseDao = database.exerciseDao(),
+    exerciseResultDao = database.exerciseResultDao(),
+    trainingJumpResultDao = database.trainingJumpResultDao(),
+    preparationPeriodDao = database.preparationPeriodDao(),
+    analyticsDao = database.analyticsDao(),
+    analyticsIndicatorDao = database.analyticsIndicatorDao(),
+    analyticsResultDao = database.analyticsResultDao(),
+    correctionHintDao = database.correctionHintDao(),
+    controlIndicatorDao = database.controlIndicatorDao(),
+    inventoryDao = database.inventoryDao(),
+    trainingPeriodDao = database.trainingPeriodDao(),
+    recordOverrideDao = database.recordOverrideDao(),
+    exerciseComplexDao = database.exerciseComplexDao(),
+    exerciseGoalDao = database.exerciseGoalDao(),
+    runUpMeasurementDao = database.runUpMeasurementDao(),
+    bodyMeasurementDao = database.bodyMeasurementDao()
+)

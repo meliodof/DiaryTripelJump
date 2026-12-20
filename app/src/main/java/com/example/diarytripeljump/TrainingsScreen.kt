@@ -1,7 +1,10 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.data.blocksMove
+import com.example.diarytripeljump.data.TrainingPhase
+import com.example.diarytripeljump.data.ExerciseKinds
+
 import com.example.diarytripeljump.data.inSessionOrder
-import com.example.diarytripeljump.data.performanceDates
 import com.example.diarytripeljump.data.HelpTopic
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -30,10 +33,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.diarytripeljump.data.Competition
 import com.example.diarytripeljump.data.Exercise
 import com.example.diarytripeljump.data.ExerciseResult
 import com.example.diarytripeljump.data.ResultUnit
@@ -55,36 +55,26 @@ import com.example.diarytripeljump.data.RecordSummary
 import com.example.diarytripeljump.data.InventoryItem
 import com.example.diarytripeljump.data.TrainingPeriod
 import com.example.diarytripeljump.data.PeriodRules
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.drawscope.Stroke
 import com.example.diarytripeljump.data.startOfDay
 import com.example.diarytripeljump.data.TrainingStartTime
 import com.example.diarytripeljump.data.formatTrainingDuration
 import com.example.diarytripeljump.data.trainingTimeRange
 import com.example.diarytripeljump.data.RecordsEngine
 import com.example.diarytripeljump.data.RunUp
-import com.example.diarytripeljump.data.RunUpAttempt
 import com.example.diarytripeljump.data.SetResults
-import com.example.diarytripeljump.data.formatNumber
 import com.example.diarytripeljump.data.formatRecordValue
 import androidx.compose.foundation.text.KeyboardOptions
 import kotlinx.coroutines.launch
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Rect as GeoRect
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.diarytripeljump.ui.components.*
 
@@ -161,11 +151,19 @@ fun TrainingsScreen(
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val deletionHost = remember { SnackbarHostState() }
+    fun offerUndo(message: String, delete: () -> Unit) {
+        scope.launch {
+            val result = deletionHost.showSnackbar(message, "Отменить", duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.Dismissed) delete()
+        }
+    }
     val fabExpanded by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
 
     AppScreenScaffold(
         modifier = modifier,
         title = "Тренировки",
+        snackbarHost = { SnackbarHost(deletionHost) },
         onHelp = rememberHelp(HelpTopic.TRAININGS),
         avatarUri = athleteProfile?.avatarUriString,
         onOpenProfile = onOpenProfile,
@@ -294,12 +292,14 @@ fun TrainingsScreen(
                 items(filteredTrainings, key = { it.training.id }) { trainingItem ->
                     TrainingSessionCard(
                         trainingItem = trainingItem,
+                        explicitlySkipped = viewModel.savedTraining(trainingItem.training.id)?.training?.isSkipped == true,
                         exercisesList = exercisesList,
                         onEditClick = {
-                            if (trainingItem.training.isSkipped) {
-                                editingSkippedTrainingItem = trainingItem
+                            val saved = viewModel.savedTraining(trainingItem.training.id) ?: trainingItem
+                            if (saved.training.isSkipped && saved.exerciseResults.isEmpty()) {
+                                editingSkippedTrainingItem = saved
                             } else {
-                                editingTrainingItem = trainingItem
+                                editingTrainingItem = saved
                             }
                         },
                         onDeleteClick = { trainingToDelete = trainingItem },
@@ -347,12 +347,14 @@ fun TrainingsScreen(
         val target = trainingToDelete!!
         AlertDialog(
             onDismissRequest = { trainingToDelete = null },
-            title = { Text(text = if (target.training.isSkipped) "Удалить отметку о пропуске?" else "Удалить тренировку?", fontWeight = FontWeight.Bold) },
-            text = { Text(text = "Запись за ${formatDate(target.training.date)} будет удалена без возможности восстановления.") },
+            title = { Text(text = if (target.training.isSkipped && target.exerciseResults.isEmpty()) "Удалить отметку о пропуске?" else "Удалить тренировку?", fontWeight = FontWeight.Bold) },
+            text = { Text(text = "Будет удалена запись за ${formatDate(target.training.date)}. Вместе с ней удалятся все результаты. Упражнений: ${target.exerciseResults.size}.") },
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.deleteTrainingSession(target.training)
+                        offerUndo("Запись будет удалена через несколько секунд") {
+                            viewModel.deleteIfUnchanged(target)
+                        }
                         trainingToDelete = null
                     },
                     colors = destructiveButtonColors()
@@ -379,8 +381,9 @@ fun TrainingsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        if (isLast) viewModel.deleteTrainingSession(item.training)
-                        else viewModel.deleteExerciseResultEntry(res)
+                        offerUndo(if (isLast) "Будет удалена вся тренировка" else "Будет удалено упражнение") {
+                            viewModel.deleteIfUnchanged(item, res)
+                        }
                         exerciseToRemove = null
                     },
                     colors = destructiveButtonColors()
@@ -419,8 +422,12 @@ fun TrainingsScreen(
 
     moveSession?.let { row ->
         AppDatePickerDialog(initialMillis = row.training.date, onDismiss = { moveSession = null }, onConfirm = { day ->
-            viewModel.changeSessionDay(row.training.id, day)
-            selectedDateMillis = day
+            if (row.blocksMove(day, System.currentTimeMillis())) {
+                warningMessage = "У занятия есть результаты. Выберите время в прошлом или создайте новый план."
+            } else {
+                viewModel.changeSessionDay(row.training.id, day)
+                selectedDateMillis = day
+            }
             moveSession = null
         })
     }
@@ -440,8 +447,12 @@ fun TrainingsScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    viewModel.moveTrainingDay(from, to)
-                    selectedDateMillis = to
+                    if (moving.any { it.blocksMove(to, System.currentTimeMillis()) }) {
+                        warningMessage = "В этом дне уже записаны результаты. Перенос на будущее отменён."
+                    } else {
+                        viewModel.moveTrainingDay(from, to)
+                        selectedDateMillis = to
+                    }
                     pendingMove = null
                 }) { Text("Перенести") }
             },
@@ -520,34 +531,7 @@ fun TrainingsScreen(
             editingTrainingItem!!.exerciseResults.inSessionOrder().map { exRes ->
                 val exName = if (exRes.exerciseName.isNotBlank()) exRes.exerciseName
                              else exercisesList.find { it.id == exRes.exerciseId }?.name ?: "Упражнение"
-                val (pVal, sVal) = extractPrimarySecondaryValues(exRes)
-                val setResList = exRes.setResultsJson?.split(",")?.mapNotNull { it.toDoubleOrNull() } ?: emptyList()
-                val loaded = com.example.diarytripeljump.data.RecordsEngine.isLoadedImplement(exRes.inventoryUnit, exRes.resultUnit)
-
-                ExerciseResultInput(
-                    exerciseId = exRes.exerciseId,
-                    exerciseName = exName,
-                    result = exRes.result,
-                    unit = exRes.resultUnit,
-                    primaryValue = pVal,
-                    secondaryValue = sVal,
-                    sets = exRes.sets,
-                    reps = exRes.reps,
-                    setResults = setResList,
-                    isSingleLeg = exRes.isSingleLeg,
-                    legSide = exRes.legSide,
-                    inventoryName = exRes.inventoryName,
-                    inventoryUnit = exRes.inventoryUnit,
-                    // вес штанги = результат, в форме он не хранится отдельно
-                    inventoryValue = if (loaded) null else exRes.inventoryValue,
-                    inSpikes = exRes.inSpikes,
-                    runUp = exRes.runUpJson?.let { RunUp.decode(it) },
-                    titleLayout = exRes.titleLayout,
-                    repsPerSet = SetResults.parseReps(exRes.repsPerSetJson),
-                    isTimed = exRes.isTimed,
-                    notes = exRes.notes,
-                    attemptNotes = exRes.attemptNotesJson
-                )
+                exRes.toEditorInput().copy(exerciseName = exName, sourceResultId = exRes.id)
             }
         }
 
@@ -559,7 +543,7 @@ fun TrainingsScreen(
             existingInputs = existingInputs,
             initialCompleted = session.completed,
             initialNotes = session.notes.orEmpty(),
-            initialDurationMinutes = session.durationMinutes?.takeIf { it > 0 },
+            initialDurationMinutes = session.durationMinutes?.takeIf { it > 0 || session.completed == true },
             dialogTitle = "Тренировка",
             allowExerciseReorder = true,
             onDismiss = { editingTrainingItem = null },
@@ -615,698 +599,6 @@ fun TrainingsScreen(
                 }
             }
         )
-    }
-}
-
-private val PeriodColorOptions = listOf(
-    "#2E7D6B", "#2B5CA8", "#B8471F", "#8E44AD", "#C79100", "#D81B60", "#00838F", "#6D4C41"
-)
-
-/** Карточка периода: цветная полоса слева, даты, длительность, статус и прогресс текущего периода. */
-@Composable
-private fun PeriodCard(
-    period: TrainingPeriod,
-    todayStart: Long,
-    onShow: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val cs = MaterialTheme.colorScheme
-    val color = parseHexColor(period.colorHex)
-    val fmt = remember { SimpleDateFormat("d MMM yyyy", Locale("ru")) }
-    val start = startOfDay(period.startDate)
-    val end = startOfDay(period.endDate)
-    val totalDays = (Math.round((end - start) / 86_400_000.0) + 1).toInt()
-    val status = when {
-        todayStart < start -> 0
-        todayStart > end -> 2
-        else -> 1
-    }
-    val passed = if (status == 1) (Math.round((todayStart - start) / 86_400_000.0) + 1).toInt() else 0
-
-    AppCard(
-        onClick = onShow,
-        containerColor = color.copy(alpha = if (status == 1) 0.10f else 0.04f),
-        border = BorderStroke(1.dp, color.copy(alpha = if (status == 1) 0.55f else 0.25f))
-    ) {
-        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-            Box(
-                modifier = Modifier
-                    .width(6.dp)
-                    .fillMaxHeight()
-                    .background(color)
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 14.dp, top = 8.dp, bottom = 12.dp, end = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(text = period.name, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                        Text(
-                            text = "${fmt.format(Date(period.startDate))} — ${fmt.format(Date(period.endDate))}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant
-                        )
-                    }
-                    OverflowMenu(
-                        actions = listOf(
-                            MenuAction("Редактировать", Icons.Default.Edit, onClick = onEdit),
-                            MenuAction("Удалить", Icons.Default.DeleteOutline, destructive = true, onClick = onDelete)
-                        )
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StatusPill(
-                        text = when (status) {
-                            0 -> "Впереди"
-                            1 -> "Идёт сейчас"
-                            else -> "Завершён"
-                        },
-                        contentColor = if (status == 1) Color.White else color,
-                        containerColor = if (status == 1) color else color.copy(alpha = 0.16f)
-                    )
-                    StatusPill(
-                        text = "$totalDays ${pluralRu(totalDays, "день", "дня", "дней")}",
-                        contentColor = cs.onSurfaceVariant,
-                        containerColor = cs.surfaceContainerHigh
-                    )
-                }
-                if (status == 1) {
-                    Column(modifier = Modifier.padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        LinearProgressIndicator(
-                            progress = { passed.toFloat() / totalDays },
-                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                            color = color,
-                            trackColor = color.copy(alpha = 0.18f)
-                        )
-                        Text(
-                            text = "День $passed из $totalDays",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cs.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** Окно «Подготовительный период»: название, даты начала и окончания, цвет на календаре. */
-@Composable
-fun PeriodEditorDialog(
-    initial: TrainingPeriod?,
-    existingPeriods: List<TrainingPeriod> = emptyList(),
-    onDismiss: () -> Unit,
-    onSave: (name: String, start: Long, end: Long, colorHex: String) -> Unit
-) {
-    val cs = MaterialTheme.colorScheme
-    val today = remember { startOfDay(System.currentTimeMillis()) }
-    var name by remember { mutableStateOf(initial?.name ?: "") }
-    var start by remember { mutableStateOf(initial?.startDate ?: today) }
-    var end by remember { mutableStateOf(initial?.endDate ?: (today + 28L * 24 * 60 * 60 * 1000)) }
-    var colorHex by remember { mutableStateOf(initial?.colorHex ?: PeriodColorOptions.first()) }
-    var showNameError by remember { mutableStateOf(false) }
-    var pickingStart by remember { mutableStateOf(false) }
-
-    // Два периода с одной датой начала недопустимы; вложенность и общий конец — можно
-    val effectiveStart = minOf(start, end)
-    val conflict = remember(existingPeriods, effectiveStart, initial?.id) {
-        PeriodRules.findStartConflict(existingPeriods, effectiveStart, initial?.id)
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { FormHelpRow(HelpTopic.F_PERIOD) {
-            Text(
-                text = if (initial == null) "Подготовительный период" else "Редактировать период",
-                fontWeight = FontWeight.Bold
-            )
-        } },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                ExpandableTextField(
-                    value = name,
-                    onValueChange = {
-                        name = it
-                        if (it.isNotBlank()) showNameError = false
-                    },
-                    label = { Text("Название периода") },
-                    isError = showNameError,
-                    supportingText = if (showNameError) {
-                        { Text("Введите название") }
-                    } else null,
-                    singleLine = false,
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                // Даты выбираются одним календарём-диапазоном; быстрые варианты — от даты начала
-                val rangeFmt = remember { SimpleDateFormat("d MMM yyyy", Locale("ru")) }
-                val days = (Math.round((startOfDay(maxOf(start, end)) - startOfDay(minOf(start, end))) / 86_400_000.0) + 1).toInt()
-                Surface(
-                    onClick = { pickingStart = true },
-                    shape = RoundedCornerShape(14.dp),
-                    color = parseHexColor(colorHex).copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, parseHexColor(colorHex).copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(Icons.Default.DateRange, contentDescription = null, tint = parseHexColor(colorHex))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${rangeFmt.format(Date(minOf(start, end)))} — ${rangeFmt.format(Date(maxOf(start, end)))}",
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                text = "$days ${pluralRu(days, "день", "дня", "дней")} · нажмите, чтобы выбрать на календаре",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(4, 6, 8, 12).forEach { weeks ->
-                        val presetEnd = minOf(start, end) + (weeks * 7 - 1) * 86_400_000L
-                        FilterChip(
-                            selected = days == weeks * 7,
-                            onClick = {
-                                start = minOf(start, end)
-                                end = presetEnd
-                            },
-                            label = { Text("$weeks нед.") }
-                        )
-                    }
-                }
-                if (conflict != null) {
-                    val fmtC = SimpleDateFormat("d MMMM yyyy", Locale("ru"))
-                    Text(
-                        text = "Период «${conflict.name}» уже начинается ${fmtC.format(Date(conflict.startDate))}. " +
-                            "Выберите другую дату начала — период может вкладываться в другой или заканчиваться в тот же день.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.error
-                    )
-                }
-
-                Text(text = "Цвет на календаре", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    PeriodColorOptions.forEach { hex ->
-                        val selected = hex.equals(colorHex, ignoreCase = true)
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(parseHexColor(hex))
-                                .clickable { colorHex = hex },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (selected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Выбрано",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(enabled = conflict == null, onClick = {
-                if (name.isBlank()) showNameError = true
-                else onSave(name.trim(), minOf(start, end), maxOf(start, end), colorHex)
-            }) { Text("Сохранить") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
-    )
-
-    if (pickingStart) {
-        PeriodRangePickerDialog(
-            initialStart = minOf(start, end),
-            initialEnd = maxOf(start, end),
-            onDismiss = { pickingStart = false },
-            onConfirm = { s, e ->
-                start = s
-                end = e
-                pickingStart = false
-            }
-        )
-    }
-}
-
-/** Выбор периода на одном календаре: первое нажатие — начало, второе — конец, диапазон подсвечивается. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PeriodRangePickerDialog(
-    initialStart: Long,
-    initialEnd: Long,
-    onDismiss: () -> Unit,
-    onConfirm: (start: Long, end: Long) -> Unit
-) {
-    // DateRangePicker работает в UTC: переводим локальные даты в UTC-полночь и обратно
-    fun toUtc(local: Long): Long {
-        val c = Calendar.getInstance().apply { timeInMillis = local }
-        return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
-            clear()
-            set(c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH))
-        }.timeInMillis
-    }
-    fun fromUtc(utc: Long): Long {
-        val u = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utc }
-        return Calendar.getInstance().apply {
-            clear()
-            set(u.get(Calendar.YEAR), u.get(Calendar.MONTH), u.get(Calendar.DAY_OF_MONTH))
-        }.timeInMillis
-    }
-
-    val state = rememberDateRangePickerState(
-        initialSelectedStartDateMillis = toUtc(initialStart),
-        initialSelectedEndDateMillis = toUtc(initialEnd)
-    )
-    DatePickerDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(
-                enabled = state.selectedStartDateMillis != null && state.selectedEndDateMillis != null,
-                onClick = {
-                    val s = state.selectedStartDateMillis ?: return@TextButton
-                    val e = state.selectedEndDateMillis ?: return@TextButton
-                    onConfirm(fromUtc(s), fromUtc(e))
-                }
-            ) { Text("Готово") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
-    ) {
-        DateRangePicker(
-            state = state,
-            modifier = Modifier.weight(1f),
-            title = {
-                Text(
-                    text = "Выберите начало и конец периода",
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(start = 24.dp, end = 12.dp, top = 16.dp)
-                )
-            },
-            showModeToggle = false
-        )
-    }
-}
-
-@Composable
-fun LegendItem(color: Color, label: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(color)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-private fun calDayKey(millis: Long): Int {
-    val c = Calendar.getInstance().apply { timeInMillis = millis }
-    return c.get(Calendar.YEAR) * 1000 + c.get(Calendar.DAY_OF_YEAR)
-}
-
-private fun formatDayTitle(millis: Long): String {
-    return SimpleDateFormat("EEEE, d MMMM", Locale("ru"))
-        .format(Date(millis))
-        .replaceFirstChar { it.uppercase() }
-}
-
-/** Календарь месяца: крупные ячейки (≈48dp), индикаторы тренировок, пропусков и стартов. */
-@Composable
-fun CompactTrainingCalendarWidget(
-    currentMonth: Calendar,
-    onMonthChange: (Calendar) -> Unit,
-    selectedDateMillis: Long?,
-    onDateSelected: (Long) -> Unit,
-    trainingsList: List<TrainingWithExercises>,
-    competitionsList: List<Competition> = emptyList(),
-    periods: List<TrainingPeriod> = emptyList(),
-    /** Перенос записей дня: удерживайте день с тренировкой и перетащите его на другой. */
-    onMoveDay: ((fromDay: Long, toDay: Long) -> Unit)? = null
-) {
-    val cs = MaterialTheme.colorScheme
-    val haptics = LocalHapticFeedback.current
-    val monthFormat = remember { SimpleDateFormat("LLLL yyyy", Locale("ru")) }
-
-    // перетаскивание дня: границы ячеек в координатах окна, откуда тянем и где сейчас палец
-    val cellBounds = remember { HashMap<Long, GeoRect>() }
-    var dragFrom by remember { mutableStateOf<Long?>(null) }
-    var dragPos by remember { mutableStateOf(Offset.Zero) }
-    val dropTarget = dragFrom?.let { cellBounds.entries.firstOrNull { (_, r) -> r.contains(dragPos) }?.key }
-    val monthTitle = remember(currentMonth.timeInMillis) {
-        monthFormat.format(currentMonth.time).replaceFirstChar { it.uppercase() }
-    }
-
-    val trainedKeys = remember(trainingsList) {
-        trainingsList.filter { !it.training.isSkipped }.map { calDayKey(it.training.date) }.toSet()
-    }
-    val skippedKeys = remember(trainingsList) {
-        trainingsList.filter { it.training.isSkipped }.map { calDayKey(it.training.date) }.toSet()
-    }
-    val competitionKeys = remember(competitionsList) {
-        competitionsList.flatMap { it.performanceDates() }.map(::calDayKey).toSet()
-    }
-
-    // Границы периодов — по началу дня, чтобы сравнение было по датам, а не по времени
-    val periodRanges = remember(periods) {
-        periods.map { Triple(it, startOfDay(it.startDate), startOfDay(it.endDate)) }
-    }
-    val monthPeriods = remember(periods, currentMonth.timeInMillis) {
-        val first = (currentMonth.clone() as Calendar).apply {
-            set(Calendar.DAY_OF_MONTH, 1)
-        }.timeInMillis.let { startOfDay(it) }
-        val last = (currentMonth.clone() as Calendar).apply {
-            set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
-        }.timeInMillis.let { startOfDay(it) }
-        periodRanges.filter { (_, st, en) -> st <= last && en >= first }.map { it.first }
-    }
-
-    val selectedKey = selectedDateMillis?.let { calDayKey(it) }
-    val todayKey = remember { calDayKey(System.currentTimeMillis()) }
-
-    val weeks = remember(currentMonth.timeInMillis) {
-        val cal = currentMonth.clone() as Calendar
-        cal.set(Calendar.DAY_OF_MONTH, 1)
-        var offset = cal.get(Calendar.DAY_OF_WEEK) - 2
-        if (offset < 0) offset += 7
-        val maxDays = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
-        val cells = mutableListOf<Calendar?>()
-        repeat(offset) { cells.add(null) }
-        for (d in 1..maxDays) {
-            val dayCal = cal.clone() as Calendar
-            dayCal.set(Calendar.DAY_OF_MONTH, d)
-            cells.add(dayCal)
-        }
-        while (cells.size % 7 != 0) cells.add(null)
-        cells.chunked(7)
-    }
-
-    val isCurrentMonth = remember(currentMonth.timeInMillis) {
-        val now = Calendar.getInstance()
-        now.get(Calendar.YEAR) == currentMonth.get(Calendar.YEAR) &&
-            now.get(Calendar.MONTH) == currentMonth.get(Calendar.MONTH)
-    }
-
-    AppCard {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = {
-                    val newCal = currentMonth.clone() as Calendar
-                    newCal.add(Calendar.MONTH, -1)
-                    onMonthChange(newCal)
-                }) {
-                    Icon(imageVector = Icons.Default.ChevronLeft, contentDescription = "Предыдущий месяц")
-                }
-
-                Text(
-                    text = monthTitle,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = cs.onSurface,
-                    textAlign = TextAlign.Center
-                )
-
-                if (!isCurrentMonth || selectedKey != todayKey) {
-                    TextButton(onClick = {
-                        onMonthChange(Calendar.getInstance())
-                        onDateSelected(System.currentTimeMillis())
-                    }) { Text(text = "Сегодня") }
-                }
-
-                IconButton(onClick = {
-                    val newCal = currentMonth.clone() as Calendar
-                    newCal.add(Calendar.MONTH, 1)
-                    onMonthChange(newCal)
-                }) {
-                    Icon(imageVector = Icons.Default.ChevronRight, contentDescription = "Следующий месяц")
-                }
-            }
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс").forEach { day ->
-                    Text(
-                        text = day,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = cs.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-
-            weeks.forEach { week ->
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    week.forEachIndexed { column, dayCal ->
-                        if (dayCal == null) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        } else {
-                            val key = calDayKey(dayCal.timeInMillis)
-                            val dayStart = startOfDay(dayCal.timeInMillis)
-                            val isSelected = key == selectedKey
-                            val isToday = key == todayKey
-                            val hasCompetition = key in competitionKeys
-                            val hasTraining = key in trainedKeys
-                            val hasSkipped = key in skippedKeys
-
-                            // Периоды могут вкладываться: «главный» — самый короткий, остальные — тонкие полоски снизу
-                            val covering = periodRanges.filter { (_, st, en) -> dayStart in st..en }
-                            val period = covering.minWithOrNull(
-                                compareBy<Triple<TrainingPeriod, Long, Long>> { it.third - it.second }.thenByDescending { it.second }
-                            )
-                            val otherPeriods = covering.filter { it !== period }.take(2)
-                            val periodColor = period?.let { parseHexColor(it.first.colorHex) }
-                            val isPeriodStart = period != null && dayStart == period.second
-                            val isPeriodEnd = period != null && dayStart == period.third
-                            val isEdge = isPeriodStart || isPeriodEnd
-                            val canDrag = onMoveDay != null && (hasTraining || hasSkipped)
-                            val isDragSource = dragFrom == dayStart
-                            val isDropTarget = dropTarget == dayStart && dragFrom != dayStart
-
-                            val dotOnSelected = Color.White
-                            var circleModifier = Modifier
-                                .fillMaxSize()
-                                .padding(3.dp)
-                                .clip(CircleShape)
-                                .background(if (isSelected) cs.primary else Color.Transparent)
-                            circleModifier = when {
-                                isDropTarget -> circleModifier.border(BorderStroke(2.5.dp, cs.tertiary), CircleShape)
-                                isSelected -> circleModifier
-                                isToday -> circleModifier.border(BorderStroke(1.5.dp, cs.primary), CircleShape)
-                                else -> circleModifier
-                            }
-                            val onFill = isSelected
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .aspectRatio(1f)
-                                    .onGloballyPositioned { cellBounds[dayStart] = it.boundsInRoot() }
-                                    .alpha(if (isDragSource) 0.4f else 1f)
-                                    .then(
-                                        if (!canDrag) Modifier else Modifier.pointerInput(dayStart) {
-                                            // долгое нажатие и перетаскивание переносит записи дня на другую дату
-                                            detectDragGesturesAfterLongPress(
-                                                onDragStart = { local ->
-                                                    dragFrom = dayStart
-                                                    dragPos = (cellBounds[dayStart]?.topLeft ?: Offset.Zero) + local
-                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                },
-                                                onDrag = { change, delta ->
-                                                    change.consume()
-                                                    dragPos += delta
-                                                },
-                                                onDragEnd = {
-                                                    val from = dragFrom
-                                                    val to = cellBounds.entries.firstOrNull { (_, r) -> r.contains(dragPos) }?.key
-                                                    dragFrom = null
-                                                    if (from != null && to != null && to != from) onMoveDay?.invoke(from, to)
-                                                },
-                                                onDragCancel = { dragFrom = null }
-                                            )
-                                        }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                // Период — обводка без заливки: сплошной контур через неделю,
-                                // скругляется на днях начала и окончания периода
-                                if (periodColor != null) {
-                                    Canvas(modifier = Modifier.fillMaxSize()) {
-                                        val stroke = 1.6.dp.toPx()
-                                        val bandH = size.height * 0.78f
-                                        val top = (size.height - bandH) / 2 + stroke / 2
-                                        val bottom = top + bandH - stroke
-                                        val r = (bottom - top) / 2
-                                        val inset = 3.dp.toPx() + stroke / 2
-                                        val left = if (isPeriodStart) inset else 0f
-                                        val right = if (isPeriodEnd) size.width - inset else size.width
-                                        val outline = Path()
-                                        when {
-                                            isPeriodStart && isPeriodEnd ->
-                                                outline.addRoundRect(RoundRect(left, top, right, bottom, CornerRadius(r)))
-                                            isPeriodStart -> {
-                                                outline.moveTo(right, top)
-                                                outline.lineTo(left + r, top)
-                                                outline.arcTo(GeoRect(left, top, left + 2 * r, bottom), 270f, -180f, false)
-                                                outline.lineTo(right, bottom)
-                                            }
-                                            isPeriodEnd -> {
-                                                outline.moveTo(left, top)
-                                                outline.lineTo(right - r, top)
-                                                outline.arcTo(GeoRect(right - 2 * r, top, right, bottom), 270f, 180f, false)
-                                                outline.lineTo(left, bottom)
-                                            }
-                                            else -> {
-                                                outline.moveTo(0f, top)
-                                                outline.lineTo(size.width, top)
-                                                outline.moveTo(0f, bottom)
-                                                outline.lineTo(size.width, bottom)
-                                            }
-                                        }
-                                        drawPath(outline, periodColor, style = Stroke(width = stroke))
-                                    }
-                                }
-                                // Внешние (вложенные) периоды — непрерывные линии снизу ячейки
-                                if (otherPeriods.isNotEmpty()) {
-                                    Column(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                                    ) {
-                                        otherPeriods.forEach { (p, st, en) ->
-                                            Box(
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .height(3.dp)
-                                                    .padding(
-                                                        start = if (dayStart == st) 6.dp else 0.dp,
-                                                        end = if (dayStart == en) 6.dp else 0.dp
-                                                    )
-                                                    .background(parseHexColor(p.colorHex).copy(alpha = 0.8f))
-                                            )
-                                        }
-                                    }
-                                }
-                                Box(
-                                    modifier = circleModifier.clickable { onDateSelected(dayCal.timeInMillis) },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            text = dayCal.get(Calendar.DAY_OF_MONTH).toString(),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (isSelected || isToday || isEdge || hasTraining || hasCompetition) FontWeight.Bold else FontWeight.Normal,
-                                            color = when {
-                                                isSelected -> cs.onPrimary
-                                                isToday -> cs.primary
-                                                else -> cs.onSurface
-                                            }
-                                        )
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                            modifier = Modifier.height(5.dp)
-                                        ) {
-                                            if (hasCompetition) {
-                                                Box(Modifier.size(5.dp).clip(CircleShape).background(if (onFill) dotOnSelected else cs.tertiary))
-                                            }
-                                            if (hasTraining) {
-                                                Box(Modifier.size(5.dp).clip(CircleShape).background(if (onFill) dotOnSelected else cs.primary))
-                                            }
-                                            if (hasSkipped) {
-                                                Box(Modifier.size(5.dp).clip(CircleShape).background(if (onFill) dotOnSelected else cs.error))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                color = cs.outlineVariant
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LegendItem(color = cs.primary, label = "Тренировки")
-                LegendItem(color = cs.error, label = "Пропуски")
-                LegendItem(color = cs.tertiary, label = "Старты")
-            }
-            if (onMoveDay != null) {
-                Text(
-                    text = if (dragFrom != null) "Отпустите на нужном дне" else "Удерживайте день с тренировкой и перетащите, чтобы перенести",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (dragFrom != null) cs.tertiary else cs.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
-            }
-            if (monthPeriods.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    monthPeriods.forEach { period ->
-                        LegendItem(color = parseHexColor(period.colorHex), label = period.name)
-                    }
-                    if (monthPeriods.size > 1) {
-                        Text(
-                            text = "линия снизу — внешний период",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cs.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1404,7 +696,7 @@ private fun EditExerciseResultDialog(
             ) {
                 ExerciseResultEditorCard(
                     input = input,
-                    categoryName = catalogExercise?.categoryName,
+                    categoryName = input.category ?: catalogExercise?.categoryName,
                     onUpdate = { input = it },
                     onRemove = {},
                     modifier = Modifier.fillMaxWidth(),
@@ -1420,7 +712,7 @@ private fun EditExerciseResultDialog(
     if (showExerciseBuilder) {
         ExerciseEditorDialog(
             initial = catalogExercise,
-            initialConfig = input.toConfig(catalogExercise?.categoryName ?: "Пользовательские"),
+            initialConfig = input.toConfig(input.category ?: catalogExercise?.categoryName ?: ExerciseKinds.OTHER),
             inventoryItems = inventoryItems,
             inventoryActions = inventoryActions,
             onDismiss = { showExerciseBuilder = false },
@@ -1538,6 +830,7 @@ private fun ExerciseResultDetailsDialog(
 @Composable
 fun TrainingSessionCard(
     trainingItem: TrainingWithExercises,
+    explicitlySkipped: Boolean,
     exercisesList: List<Exercise>,
     onEditClick: () -> Unit,
     onDeleteClick: () -> Unit,
@@ -1561,7 +854,7 @@ fun TrainingSessionCard(
     val rowsUi = remember(trainingItem.exerciseResults, exercisesList) {
         trainingItem.exerciseResults.inSessionOrder().map { exerciseRowUi(it, exercisesList) }
     }
-    val exercisesToRender = if (isExpanded) rowsUi else rowsUi.take(1)
+    val exercisesToRender = if (isExpanded) rowsUi else emptyList()
     // «10:00–11:30 (1 ч 30 мин)» или только начало, если окончание не указано
     val timeText = remember(session.date, session.durationMinutes) { trainingTimeRange(session.date, session.durationMinutes) }
 
@@ -1587,7 +880,7 @@ fun TrainingSessionCard(
                     val names = remember(rowsUi) { rowsUi.filter { it.result.exerciseName.isNotBlank() }.map { it.title }.distinct() }
                     Text(
                         text = when {
-                            isSkipped -> "Пропуск тренировки"
+                            isSkipped && names.isEmpty() -> "Пропуск тренировки"
                             names.isEmpty() -> "Тренировка"
                             names.size <= 2 -> names.joinToString(", ")
                             else -> names.take(2).joinToString(", ") + " +${names.size - 2}"
@@ -1598,7 +891,7 @@ fun TrainingSessionCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (isSkipped) "Причина: ${session.skipReason ?: "не указана"}"
+                        text = if (isSkipped && session.skipReason != null) "Причина: ${session.skipReason}"
                         else timeText +
                             ", $exerciseCount ${pluralRu(exerciseCount, "упражнение", "упражнения", "упражнений")}",
                         style = MaterialTheme.typography.bodySmall,
@@ -1608,41 +901,40 @@ fun TrainingSessionCard(
                     )
                 }
                 OverflowMenu(
-                    actions = listOf(
-                        MenuAction("Редактировать", Icons.Default.Edit, onClick = onEditClick),
-                        MenuAction("Удалить", Icons.Default.DeleteOutline, destructive = true, onClick = onDeleteClick)
-                    )
+                    actions = buildList {
+                        add(MenuAction("Перенести", Icons.Default.DateRange, onClick = onMoveDate))
+                        if (!isSkipped) add(MenuAction("Отметить пропуск", Icons.Default.Block, onClick = { onMark(false, true) }))
+                        if (explicitlySkipped) add(MenuAction("Снять пропуск", Icons.Default.Undo, onClick = { onMark(false, false) }))
+                        add(MenuAction("Удалить", Icons.Default.DeleteOutline, destructive = true, onClick = onDeleteClick))
+                    }
                 )
             }
 
             Text(when {
-                isSkipped -> "Пропущена"
-                session.completed == true -> "Выполнена"
-                session.completed == false -> "Запланирована"
-                else -> "Без отметки"
+                isSkipped -> TrainingPhase.MISSED.label
+                session.completed == true -> TrainingPhase.DONE.label
+                session.completed == false -> TrainingPhase.PLANNED.label
+                else -> TrainingPhase.ACTIVE.label
             }, style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = onEditClick) { Text("Изменить") }
-                TextButton(onClick = onMoveDate) { Text("Перенести") }
-                if (session.completed != true && session.date <= System.currentTimeMillis()) {
+                if (!isSkipped && session.completed == null && (session.durationMinutes ?: 0) <= 0) {
                     TextButton(onClick = { onMark(true, false) }) { Text("Завершить") }
                 }
-                if (!isSkipped) TextButton(onClick = { onMark(false, true) }) { Text("Пропуск") }
-                if (isSkipped || session.completed == true) TextButton(onClick = { onMark(false, false) }) { Text("В план") }
             }
 
             if (!isSkipped && !session.notes.isNullOrBlank()) {
                 NoteLine(text = session.notes, modifier = Modifier.padding(end = 12.dp, top = 6.dp))
             }
 
-            if (!isSkipped && trainingItem.exerciseResults.isNotEmpty()) {
+            if (trainingItem.exerciseResults.isNotEmpty()) {
                 Column(
                     modifier = Modifier.padding(end = 12.dp, top = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     HorizontalDivider(color = cs.outlineVariant)
 
-                    ExerciseColorLegend(editor = false)
+                    if (isExpanded) ExerciseColorLegend(editor = false)
                     if (isExpanded && exerciseCount > 1) {
                         TextButton(onClick = { reordering = !reordering }) {
                             Text(if (reordering) "Готово" else "Изменить порядок")
@@ -1666,7 +958,7 @@ fun TrainingSessionCard(
                                 .padding(12.dp)
                         ) {
                             ExerciseNumber(rowIndex + 1, categoryColor)
-                            if (!category.isNullOrBlank()) Text(category, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                            if (!category.isNullOrBlank()) Text(ExerciseKinds.shortLabels(category), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
                                     text = styledTitle(fullTitle, exName),
@@ -1721,13 +1013,13 @@ fun TrainingSessionCard(
 
                     }
 
-                    if (exerciseCount > 1) {
+                    if (exerciseCount > 0) {
                         TextButton(
                             onClick = { isExpanded = !isExpanded },
                             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                         ) {
                             Text(
-                                text = if (isExpanded) "Свернуть" else "Ещё ${exerciseCount - 1}",
+                                text = if (isExpanded) "Свернуть" else "Показать упражнения",
                                 style = MaterialTheme.typography.labelLarge
                             )
                             Icon(
@@ -1818,7 +1110,7 @@ fun AddTrainingDialog(
         )
     }
     val previousByVariant = remember(history, trainingDate, initialDate, keepInitialTime) {
-        history.filter { !it.training.isSkipped && it.training.completed != false &&
+        history.filter { !it.training.isSkipped && it.training.completed == true &&
             it.training.date < minOf(trainingDate, System.currentTimeMillis()) &&
             !(keepInitialTime && it.training.date == initialDate) }
             .sortedBy { it.training.date }
@@ -1844,7 +1136,8 @@ fun AddTrainingDialog(
     var editingExercise by remember { mutableStateOf<Exercise?>(null) }
 
     var addedExerciseInputs by remember { mutableStateOf(existingInputs) }
-    var completed by remember { mutableStateOf(initialCompleted) }
+    // Сохраняем старую ручную отметку только при неизменном расписании.
+    val completed = initialCompleted == true && initialDate == trainingDate && durationMinutes == initialDurationMinutes
     var trainingNotes by remember { mutableStateOf(initialNotes) }
     var draggingExerciseIndex by remember { mutableIntStateOf(-1) }
     var draggingExerciseCenterY by remember { mutableFloatStateOf(0f) }
@@ -1855,10 +1148,13 @@ fun AddTrainingDialog(
     var itemToDeleteIndex by remember { mutableStateOf<Int?>(null) }
     var showSaveConfirmDialog by remember { mutableStateOf(false) }
 
-    val hasResults = addedExerciseInputs.any { input -> input.result > 0 || input.setResults.any { it > 0 } }
-    val dateError = EntryRules.dateError(trainingDate, hasResults)
+    val hasResults = addedExerciseInputs.any { input ->
+        input.result > 0 || input.setResults.any { it > 0 } || input.runUp.orEmpty().any { !it.isEmpty }
+    }
+    val dateError = if (hasResults && trainingDate / 60_000L > System.currentTimeMillis() / 60_000L)
+        "Для занятия с результатами выберите уже наступившее время." else null
 
-    AlertDialog(
+    TrainingEditorWindow(
         onDismissRequest = onDismiss,
         title = { FormHelpRow(HelpTopic.F_TRAINING) {
             Text(text = dialogTitle, style = MaterialTheme.typography.titleLarge)
@@ -1870,14 +1166,11 @@ fun AddTrainingDialog(
             ) {
                 Column(modifier = Modifier.coachTarget("training.date"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     DateField(label = "Дата тренировки", millis = trainingDate, onClick = { pickingDate = true }, modifier = Modifier.fillMaxWidth())
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = completed == false || trainingDate > System.currentTimeMillis(),
-                        onClick = { completed = false }, label = { Text("Запланирована") })
-                    FilterChip(selected = completed == true && trainingDate <= System.currentTimeMillis(),
-                        enabled = trainingDate <= System.currentTimeMillis(),
-                        onClick = { completed = true }, label = { Text("Выполнена") })
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (durationMinutes == null) {
+                        Text("Без времени окончания нажмите «Завершить» в карточке занятия.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TimeField(label = "Начало", millis = trainingDate, onClick = { pickingTime = true }, modifier = Modifier.weight(1f))
                         TimeField(
                             label = "Окончание",
@@ -1958,14 +1251,6 @@ fun AddTrainingDialog(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     ExerciseColorLegend(editor = true)
-                    if (allowExerciseReorder && addedExerciseInputs.size > 1) {
-                        Text(
-                            text = "Удерживайте название упражнения и перетащите его, чтобы изменить порядок.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
                     addedExerciseInputs.forEachIndexed { index, input ->
                         key(input.variantKey()) {
                         val currentIndex by rememberUpdatedState(index)
@@ -2004,7 +1289,7 @@ fun AddTrainingDialog(
                         ExerciseResultEditorCard(
                             input = input,
                             number = index + 1,
-                            categoryName = exercisesList.firstOrNull { it.id == input.exerciseId }?.categoryName,
+                            categoryName = input.category ?: exercisesList.firstOrNull { it.id == input.exerciseId }?.categoryName,
                             previous = previousByVariant[input.variantKey() to input.unit],
                             moveUp = if (index > 0) ({ reorderLatest(index, index - 1) }) else null,
                             moveDown = if (index < addedExerciseInputs.lastIndex) ({ reorderLatest(index, index + 1) }) else null,
@@ -2311,7 +1596,7 @@ fun AddTrainingDialog(
                 ?: exercisesList.firstOrNull { it.variantKey() == input.variantKey() }
             ExerciseEditorDialog(
                 initial = null,
-                initialConfig = input.toConfig(catalogEx?.categoryName ?: "Силовое упражнение"),
+                initialConfig = input.toConfig(input.category ?: catalogEx?.categoryName ?: ExerciseKinds.OTHER),
                 inventoryItems = inventoryItems,
                 inventoryActions = inventoryActions,
                 onDismiss = { variantEditIndex = null },
@@ -2512,7 +1797,7 @@ fun ExerciseResultEditorCard(
                         if (number != null) ExerciseNumber(number, categoryColor)
                         Column(Modifier.weight(1f)) {
                             Text(exerciseTitle, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                            if (!categoryName.isNullOrBlank()) Text(categoryName, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                            if (!categoryName.isNullOrBlank()) Text(ExerciseKinds.shortLabels(categoryName), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                         }
                     }
                 }
@@ -2806,256 +2091,6 @@ fun ExerciseResultEditorCard(
     }
 }
 
-/** Строка формы разбега. [board]: 0 — не указано, 1 — заступил, 2 — не доступил, 3 — попал. [move]: 0 — нет, 1 — отнёс, 2 — поднёс. */
-private data class RunUpRow(
-    /** Результат попытки тройного в метрах; «0» — незачёт. */
-    val result: String = "",
-    val board: Int = 0,
-    val boardFeet: String = "",
-    val move: Int = 0,
-    val moveCm: String = "",
-    val moveFeet: String = ""
-) {
-    fun toAttempt(): RunUpAttempt {
-        val feet = boardFeet.toDoubleOrNull()
-        val sign = if (move == 2) -1 else 1
-        return RunUpAttempt(
-            boardFeet = when (board) {
-                1 -> feet
-                2 -> feet?.let { -it }
-                3 -> 0.0
-                else -> null
-            },
-            moveCm = moveCm.toDoubleOrNull()?.takeIf { move != 0 }?.let { it * sign },
-            moveFeet = moveFeet.toDoubleOrNull()?.takeIf { move != 0 }?.let { it * sign }
-        )
-    }
-}
-
-private fun plainNumber(value: Double): String = Math.abs(value).let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }
-
-private fun RunUpAttempt.toRow(): RunUpRow {
-    val moved = moveCm ?: moveFeet
-    return RunUpRow(
-        board = when {
-            boardFeet == null -> 0
-            boardFeet > 0 -> 1
-            boardFeet < 0 -> 2
-            else -> 3
-        },
-        boardFeet = boardFeet?.takeIf { it != 0.0 }?.let { plainNumber(it) } ?: "",
-        move = when {
-            moved == null -> 0
-            moved > 0 -> 1
-            else -> 2
-        },
-        moveCm = moveCm?.let { plainNumber(it) } ?: "",
-        moveFeet = moveFeet?.let { plainNumber(it) } ?: ""
-    )
-}
-
-/**
- * Окно попыток с разбега: попал или нет, сколько стоп, на сколько отнёс или поднёс отметку.
- * [fixedCount] — у старта число попыток задано, и номер попытки сохраняется вместе с пустыми.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun RunUpResultsDialog(
-    exerciseName: String,
-    initial: List<RunUpAttempt>,
-    onDismiss: () -> Unit,
-    onConfirm: (List<RunUpAttempt>) -> Unit,
-    fixedCount: Int? = null,
-    /** Тройной прыжок: в каждой попытке ещё и результат; [initialResults] — результаты с тем же номером. */
-    withResult: Boolean = false,
-    initialResults: List<Double> = emptyList(),
-    onConfirmResults: ((List<RunUpAttempt>, List<Double>) -> Unit)? = null
-) {
-    val cs = MaterialTheme.colorScheme
-    val rows = remember {
-        mutableStateListOf<RunUpRow>().apply {
-            val count = maxOf(initial.size, if (withResult) initialResults.size else 0)
-            addAll((0 until count).map { i ->
-                (initial.getOrNull(i)?.toRow() ?: RunUpRow()).let { row ->
-                    if (!withResult) row else row.copy(result = initialResults.getOrNull(i)?.let { v -> if (v > 0) plainNumber(v) else "0" } ?: "")
-                }
-            })
-            if (fixedCount != null) {
-                while (size < fixedCount) add(RunUpRow())
-                while (size > fixedCount) removeAt(lastIndex)
-            } else if (isEmpty()) {
-                add(RunUpRow())
-            }
-        }
-    }
-    val attemptBounds = remember { mutableStateMapOf<Int, GeoRect>() }
-    var draggingAttemptIndex by remember { mutableIntStateOf(-1) }
-    var draggingAttemptCenterY by remember { mutableFloatStateOf(0f) }
-    val attemptDragHaptics = LocalHapticFeedback.current
-    fun numeric(v: String) = v.replace(',', '.').filter { it.isDigit() || it == '.' }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { FormHelpRow(HelpTopic.F_RUNUP) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(text = if (withResult) "Попытки" else "Разбег", style = MaterialTheme.typography.titleLarge)
-                Text(text = exerciseName, style = MaterialTheme.typography.bodyMedium, color = cs.primary)
-            }
-        } },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                rows.forEachIndexed { i, row ->
-                    val currentIndex by rememberUpdatedState(i)
-                    val attemptDragHandle = Modifier.pointerInput(rows.size, fixedCount) {
-                        if (fixedCount == null) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    draggingAttemptIndex = currentIndex
-                                    draggingAttemptCenterY = attemptBounds[currentIndex]?.center?.y ?: 0f
-                                    attemptDragHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                },
-                                onDrag = { change, delta ->
-                                    change.consume()
-                                    draggingAttemptCenterY += delta.y
-                                    val from = draggingAttemptIndex
-                                    val to = attemptBounds.entries.firstOrNull { (index, bounds) ->
-                                        index != from && draggingAttemptCenterY in bounds.top..bounds.bottom
-                                    }?.key
-                                    if (from in rows.indices && to != null && to in rows.indices) {
-                                        val moved = rows.removeAt(from)
-                                        rows.add(to, moved)
-                                        draggingAttemptIndex = to
-                                    }
-                                },
-                                onDragEnd = { draggingAttemptIndex = -1 },
-                                onDragCancel = { draggingAttemptIndex = -1 }
-                            )
-                        }
-                    }
-                    AppCard(
-                        modifier = Modifier
-                            .onGloballyPositioned { attemptBounds[i] = it.boundsInRoot() }
-                            .alpha(if (draggingAttemptIndex == i) 0.55f else 1f),
-                        containerColor = cs.surfaceContainerLow
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "Попытка ${i + 1}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = cs.onSurface,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (rows.size > 1 && fixedCount == null) {
-                                    Icon(
-                                        imageVector = Icons.Default.DragHandle,
-                                        contentDescription = "Удерживайте, чтобы перетащить попытку",
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(32.dp).then(attemptDragHandle)
-                                    )
-                                }
-                                if (rows.size > 1 && fixedCount == null) {
-                                    IconButton(onClick = { rows.removeAt(i) }, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.Default.Close, contentDescription = "Убрать попытку", modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-                            if (withResult) {
-                                OutlinedTextField(
-                                    value = row.result,
-                                    onValueChange = { rows[i] = row.copy(result = numeric(it)) },
-                                    label = { Text("Результат") },
-                                    suffix = { Text("м") },
-                                    supportingText = { Text("0 — незачёт") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                            FlowRow(
-                                modifier = Modifier.coachTarget("runup.board"),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                listOf(1 to "Заступил", 2 to "Не доступил", 3 to "Попал").forEach { (code, label) ->
-                                    ToggleChip(
-                                        label = label,
-                                        selected = row.board == code,
-                                        onClick = { rows[i] = row.copy(board = if (row.board == code) 0 else code) }
-                                    )
-                                }
-                            }
-                            if (row.board == 1 || row.board == 2) {
-                                OutlinedTextField(
-                                    value = row.boardFeet,
-                                    onValueChange = { rows[i] = row.copy(boardFeet = numeric(it)) },
-                                    label = { Text("Сколько стоп") },
-                                    suffix = { Text("ст.") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(1 to "Отнёс", 2 to "Поднёс").forEach { (code, label) ->
-                                    ToggleChip(
-                                        label = label,
-                                        selected = row.move == code,
-                                        onClick = { rows[i] = row.copy(move = if (row.move == code) 0 else code) }
-                                    )
-                                }
-                            }
-                            if (row.move != 0) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(
-                                        value = row.moveCm,
-                                        onValueChange = { rows[i] = row.copy(moveCm = numeric(it)) },
-                                        label = { Text("В см") },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OutlinedTextField(
-                                        value = row.moveFeet,
-                                        onValueChange = { rows[i] = row.copy(moveFeet = numeric(it)) },
-                                        label = { Text("В стопах") },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                if (fixedCount == null) {
-                    TextButton(onClick = { rows.add(RunUpRow()) }) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Ещё попытка")
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                if (withResult && onConfirmResults != null) {
-                    // пустая попытка (ни результата, ни разбега) не сохраняется
-                    val kept = rows.filter { it.result.isNotBlank() || !it.toAttempt().isEmpty }
-                    onConfirmResults(kept.map { it.toAttempt() }, kept.map { it.result.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0 })
-                } else {
-                    val attempts = rows.map { it.toAttempt() }
-                    onConfirm(if (fixedCount != null) attempts else attempts.filterNot { it.isEmpty })
-                }
-            }) { Text("Готово") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
-    )
-}
-
 /** Список упражнений справочника с фильтром по виду: общий для тренировки и рекордов. */
 @Composable
 fun CatalogExercisePicker(
@@ -3074,14 +2109,8 @@ fun CatalogExercisePicker(
     val filteredExercises = remember(exercises, selectedCategoryFilter, query) {
         val list = exercises.distinctBy { it.variantKey() }
             .filter { query.isBlank() || it.title().contains(query.trim(), ignoreCase = true) }
-        when (selectedCategoryFilter) {
-            1 -> list.filter { it.categoryName?.contains("бег", ignoreCase = true) == true }
-            2 -> list.filter { it.categoryName?.contains("техник", ignoreCase = true) == true || it.categoryName?.contains("тройн", ignoreCase = true) == true }
-            3 -> list.filter { it.categoryName?.contains("силов", ignoreCase = true) == true }
-            4 -> list.filter { it.categoryName?.contains("прыжк", ignoreCase = true) == true }
-            5 -> list.filter { it.categoryName?.contains("офп", ignoreCase = true) == true }
-            else -> list
-        }
+        val kind = ExerciseKinds.options.getOrNull(selectedCategoryFilter - 1)
+        if (kind == null) list else list.filter { ExerciseKinds.matches(it.categoryName, kind) }
     }
     val exercisesToShow = if (showAllExercisesInList || query.isNotBlank()) filteredExercises else filteredExercises.take(8)
 
@@ -3262,299 +2291,6 @@ fun ExerciseChangedDialog(
         },
         confirmButton = { Button(onClick = onCreate) { Text(if (newExists) "Взять существующее" else "Создать новое") } },
         dismissButton = { TextButton(onClick = onReplace) { Text("Заменить") } }
-    )
-}
-
-/**
- * Ввод результатов: полей столько, сколько подходов × повторений, сгруппированы по подходам.
- * У каждого подхода можно отметить, что все его повторения выполнены с одним весом, или задать один вес на все подходы:
- * тогда вводится одно значение, а в список оно записывается на каждое повторение.
- * Лучшая попытка подсвечивается, пустые поля не учитываются.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun PerSetResultsModalDialog(
-    exerciseName: String,
-    /** Сколько повторений в каждом подходе. */
-    repsBySet: List<Int>,
-    unit: ResultUnit,
-    isTimed: Boolean = false,
-    initialResults: List<Double>,
-    onDismiss: () -> Unit,
-    onConfirm: (List<Double>) -> Unit,
-    /** Подпись плана, если она отличается от числа полей: «3 × 30 сек». */
-    planLabel: String = SetResults.label(repsBySet)
-) {
-    val cs = MaterialTheme.colorScheme
-    val sets = repsBySet.size
-    val total = repsBySet.sum()
-    val starts = repsBySet.runningFold(0) { sum, count -> sum + count }
-    fun rangeOf(set: Int) = starts[set] until starts[set + 1]
-    val values = remember(repsBySet, initialResults) {
-        mutableStateListOf<String>().apply {
-            repeat(maxOf(total, initialResults.size)) { i ->
-                // без округления: 3.85 должно остаться 3.85, а 130.0 показываться как 130
-                add(initialResults.getOrNull(i)?.takeIf { it > 0 }?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: "")
-            }
-        }
-    }
-    var oneForAll by remember(repsBySet) { mutableStateOf(SetResults.sameValueMode(initialResults, repsBySet) == SetResults.ALL) }
-    /** Подходы, в которых все повторения выполнены с одним значением. */
-    val sameInSet = remember(repsBySet, initialResults) {
-        mutableStateListOf<Boolean>().apply { addAll(SetResults.sameBySet(initialResults, repsBySet)) }
-    }
-    var currentSet by remember(repsBySet) { mutableIntStateOf(0) }
-    val multiRepSets = (0 until sets).filter { repsBySet[it] > 1 }
-
-    /** Включённый подход получает первое введённое в нём значение на все повторения. */
-    fun setSameInSet(set: Int, same: Boolean) {
-        sameInSet[set] = same
-        if (same) {
-            val range = rangeOf(set)
-            val first = range.map { values[it] }.firstOrNull { it.isNotBlank() } ?: ""
-            for (i in range) values[i] = first
-        }
-    }
-
-    /** Общие переключатели: значение разносится на все подходы или на каждый подход сразу. */
-    fun applyMode(newMode: Int) {
-        oneForAll = newMode == SetResults.ALL
-        when (newMode) {
-            SetResults.ALL -> {
-                val first = values.firstOrNull { it.isNotBlank() } ?: ""
-                for (i in 0 until total) values[i] = first
-            }
-            SetResults.PER_SET -> multiRepSets.forEach { setSameInSet(it, true) }
-            else -> for (s in 0 until sets) sameInSet[s] = false
-        }
-    }
-
-    val unitLabel = when (unit) {
-        ResultUnit.SECONDS -> "сек"
-        ResultUnit.M -> "м"
-        ResultUnit.CM -> "см"
-        ResultUnit.KG -> "кг"
-        ResultUnit.REPS -> "раз"
-        ResultUnit.NONE -> ""
-    }
-    val word = if (unit == ResultUnit.KG) "вес" else "результат"
-    val wordWith = if (unit == ResultUnit.KG) "весом" else "результатом"
-    val lowerBetter = RecordsEngine.isLowerBetter(exerciseName, unit)
-    val parsed = values.map { it.toDoubleOrNull()?.takeIf { v -> v > 0 } }
-    // те же правила, что в рекордах: пустое поле пропускается, введённое значение должно быть верным
-    val badIndexes = values.indices.filter { values[it].isNotBlank() && EntryRules.resultError(values[it], unit) != null }
-    val valueError = badIndexes.firstOrNull()?.let { EntryRules.resultError(values[it], unit) }
-    val filled = parsed.filterNotNull()
-    val best = if (lowerBetter) filled.minOrNull() else filled.maxOrNull()
-    val bestIndex = if (best == null) -1 else parsed.indexOf(best)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { FormHelpRow(HelpTopic.F_RESULTS) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(text = "Результаты по подходам", style = MaterialTheme.typography.titleLarge)
-                Text(text = exerciseName, style = MaterialTheme.typography.bodyMedium, color = cs.primary)
-            }
-        } },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(shape = RoundedCornerShape(12.dp), color = if (best != null) cs.primaryContainer else cs.surfaceContainerHigh) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (best != null) Icons.Default.EmojiEvents else Icons.Default.Edit,
-                            contentDescription = null,
-                            tint = if (best != null) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (best != null) "Лучшая: ${formatRecordValue(best, unit)}, заполнено ${filled.size} из ${values.size}"
-                            else "$planLabel: всего ${pluralRu(total, if (isTimed) "подход" else "повторение", if (isTimed) "подхода" else "повторения", if (isTimed) "подходов" else "повторений").let { "$total $it" }}. Пустые значения не учитываются",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (best != null) cs.onPrimaryContainer else cs.onSurfaceVariant
-                        )
-                    }
-                }
-
-                if (total > 1) {
-                    FlowRow(
-                        modifier = Modifier.coachTarget("results.modes"),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        ToggleChip(
-                            label = "Каждый раз отдельно",
-                            selected = !oneForAll && sameInSet.none { it },
-                            onClick = { applyMode(SetResults.EACH) }
-                        )
-                        if (multiRepSets.isNotEmpty() && sets > 1) {
-                            ToggleChip(
-                                label = "Один $word на каждый подход",
-                                selected = !oneForAll && multiRepSets.all { sameInSet[it] },
-                                onClick = { applyMode(SetResults.PER_SET) }
-                            )
-                        }
-                        ToggleChip(
-                            label = if (sets > 1) "Один $word на все подходы" else "Один $word на весь подход",
-                            selected = oneForAll,
-                            onClick = { applyMode(SetResults.ALL) }
-                        )
-                    }
-                }
-
-                if (valueError != null) {
-                    Text(text = valueError, style = MaterialTheme.typography.bodySmall, color = cs.error)
-                }
-
-                if (oneForAll) {
-                    SetResultField(
-                        number = 1,
-                        value = values[0],
-                        unitLabel = unitLabel,
-                        isBest = bestIndex >= 0,
-                        isError = 0 in badIndexes,
-                        isLast = true,
-                        onChange = { v -> for (i in 0 until total) values[i] = v },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    // дополнительные значения не привязаны к плану подходов
-                    val groups = (0 until sets).map { rangeOf(it).toList() } +
-                        listOfNotNull((total until values.size).toList().takeIf { it.isNotEmpty() })
-                    if (groups.size > 1) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { currentSet-- }, enabled = currentSet > 0) {
-                                Icon(Icons.Default.KeyboardArrowLeft, "Предыдущий подход")
-                            }
-                            Text(if (currentSet < sets) "Подход ${currentSet + 1} из $sets" else "Дополнительно")
-                            IconButton(onClick = { currentSet++ }, enabled = currentSet < groups.lastIndex) {
-                                Icon(Icons.Default.KeyboardArrowRight, "Следующий подход")
-                            }
-                        }
-                    }
-                    groups.forEachIndexed { g, group ->
-                        if (g != currentSet) return@forEachIndexed
-                        val isSet = g < sets
-                        if (sets > 1 || !isSet) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = if (isSet) "Подход ${g + 1}" else "Дополнительные значения",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = cs.onSurfaceVariant,
-                                    modifier = Modifier.align(Alignment.CenterVertically)
-                                )
-                                if (isSet && group.size > 1) {
-                                    ToggleChip(
-                                        label = "Все повторения с одним $wordWith",
-                                        selected = sameInSet[g],
-                                        onClick = { setSameInSet(g, !sameInSet[g]) }
-                                    )
-                                }
-                            }
-                        }
-                        if (isSet && sameInSet[g]) {
-                            SetResultField(
-                                number = g + 1,
-                                value = values[group.first()],
-                                unitLabel = unitLabel,
-                                isBest = bestIndex in group,
-                                isError = group.first() in badIndexes,
-                                isLast = group.last() == values.lastIndex,
-                                onChange = { v -> group.forEach { i -> values[i] = v } },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            group.chunked(2).forEach { pair ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    pair.forEach { i ->
-                                        SetResultField(
-                                            number = i - group.first() + 1,
-                                            value = values[i],
-                                            unitLabel = unitLabel,
-                                            isBest = i == bestIndex,
-                                            isError = i in badIndexes,
-                                            isLast = i == values.lastIndex,
-                                            onChange = { values[i] = it },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                    TextButton(onClick = { values.add(""); currentSet = sets }) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isTimed) "Ещё подход" else "Ещё повторение")
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = badIndexes.isEmpty(),
-                onClick = { onConfirm(values.map { it.toDoubleOrNull() ?: 0.0 }) }
-            ) { Text("Готово") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
-    )
-}
-
-/** Поле одной попытки: номер в кружке (лучшая — закрашена), число крупно, единица справа. */
-@Composable
-private fun SetResultField(
-    number: Int,
-    value: String,
-    unitLabel: String,
-    isBest: Boolean,
-    isLast: Boolean,
-    onChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    isError: Boolean = false
-) {
-    val cs = MaterialTheme.colorScheme
-    OutlinedTextField(
-        value = value,
-        onValueChange = { v -> onChange(EntryRules.cleanNumber(v)) },
-        isError = isError,
-        modifier = modifier,
-        singleLine = true,
-        textStyle = MaterialTheme.typography.titleMedium,
-        placeholder = { Text("—", style = MaterialTheme.typography.titleMedium) },
-        leadingIcon = {
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(if (isBest) cs.primary else cs.surfaceContainerHighest),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "$number",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isBest) cs.onPrimary else cs.onSurfaceVariant
-                )
-            }
-        },
-        suffix = { Text(unitLabel, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) },
-        keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Decimal,
-            imeAction = if (isLast) ImeAction.Done else ImeAction.Next
-        ),
-        shape = RoundedCornerShape(12.dp)
     )
 }
 
@@ -3816,7 +2552,7 @@ private fun formatDate(timestamp: Long): String {
 
 /** Цвет относится к виду упражнения, а не к результату или статусу выполнения. */
 internal fun exerciseCategoryColor(category: String?, fallback: Color): Color {
-    val value = category?.lowercase().orEmpty()
+    val value = ExerciseKinds.split(category).firstOrNull()?.lowercase().orEmpty()
     return when {
         "бег" in value -> Color(0xFF4F83CC)
         "техник" in value || "тройн" in value -> Color(0xFF9B72D2)
@@ -3845,7 +2581,7 @@ private fun ExerciseColorLegend(editor: Boolean) {
     }
     if (expanded) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Цвет рамки и номера обозначает вид упражнения.", style = MaterialTheme.typography.bodySmall)
+            Text("Цвет рамки и номера обозначает первый выбранный вид. В фильтрах упражнение доступно по каждому из его видов.", style = MaterialTheme.typography.bodySmall)
             colors.forEach { name ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(14.dp).clip(CircleShape).background(exerciseCategoryColor(name, MaterialTheme.colorScheme.primary)))

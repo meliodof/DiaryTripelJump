@@ -1,5 +1,7 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.data.ExerciseKinds
+
 import com.example.diarytripeljump.ui.components.ExpandableTextField
 import com.example.diarytripeljump.ui.components.coachTarget
 import com.example.diarytripeljump.ui.components.LocalConfirm
@@ -84,17 +86,8 @@ import com.example.diarytripeljump.ui.components.screenContentPadding
 
 private val CategoryFilterOptions = listOf("Все виды", "Беговые", "Техника", "Силовые", "Прыжковые", "ОФП")
 
-private fun matchesCategory(ex: Exercise, filter: Int): Boolean {
-    val c = ex.categoryName?.lowercase() ?: ""
-    return when (filter) {
-        1 -> c.contains("бег")
-        2 -> c.contains("техник") || c.contains("тройн")
-        3 -> c.contains("силов")
-        4 -> c.contains("прыжк")
-        5 -> c.contains("офп")
-        else -> true
-    }
-}
+private fun matchesCategory(ex: Exercise, filter: Int): Boolean =
+    ExerciseKinds.options.getOrNull(filter - 1)?.let { ExerciseKinds.matches(ex.categoryName, it) } ?: true
 
 /** Вкладка «Каталог»: переключатель «Упражнения / Комплексы». */
 @OptIn(ExperimentalLayoutApi::class)
@@ -496,7 +489,7 @@ private fun ExerciseCatalogRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 val tags = buildList {
-                    exercise.categoryName?.let { add(it) }
+                    exercise.categoryName?.let { add(ExerciseKinds.shortLabels(it)) }
                     add(
                         if (com.example.diarytripeljump.data.RunUp.isExercise(exercise.name)) "попадание и перенос отметки"
                         else when (exercise.defaultUnit) {

@@ -1,5 +1,7 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.data.ExerciseKinds
+
 import com.example.diarytripeljump.data.HelpTopic
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -122,9 +124,11 @@ fun ResultsScreen(
                 else -> true
             }
             val matchesCategory = when (selectedCategoryFilter) {
-                1 -> item.category.contains("прыжк", ignoreCase = true) || item.name.contains("прыжок", ignoreCase = true)
-                2 -> item.category.contains("бег", ignoreCase = true) || item.name.contains("бег", ignoreCase = true)
-                3 -> item.category.contains("силов", ignoreCase = true) || item.name.contains("штанг", ignoreCase = true) || item.name.contains("присед", ignoreCase = true)
+                1 -> ExerciseKinds.matches(item.category, ExerciseKinds.JUMP)
+                2 -> ExerciseKinds.matches(item.category, ExerciseKinds.RUN)
+                3 -> ExerciseKinds.matches(item.category, ExerciseKinds.STRENGTH)
+                4 -> ExerciseKinds.matches(item.category, ExerciseKinds.TECH)
+                5 -> ExerciseKinds.matches(item.category, ExerciseKinds.GPP)
                 else -> true
             }
             val matchesType = if (selectedRecordTypeFilter == 1) item.isAnti else !item.isAnti
@@ -239,7 +243,7 @@ fun ResultsScreen(
                     )
                     DropdownFilterChip(
                         title = "Вид",
-                        options = listOf("Все виды", "Прыжковые", "Беговые", "Силовые"),
+                        options = listOf("Все виды", "Прыжковые", "Беговые", "Силовые", "Техника", "ОФП"),
                         selectedIndex = selectedCategoryFilter,
                         onSelect = { selectedCategoryFilter = it }
                     )
