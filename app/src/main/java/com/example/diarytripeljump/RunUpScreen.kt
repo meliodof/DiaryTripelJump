@@ -51,6 +51,7 @@ import com.example.diarytripeljump.data.RunUpScope
 import com.example.diarytripeljump.data.RunUpShot
 import com.example.diarytripeljump.data.RunUpTarget
 import com.example.diarytripeljump.data.runUpShots
+import com.example.diarytripeljump.data.stability
 import com.example.diarytripeljump.ui.components.AppCard
 import com.example.diarytripeljump.ui.components.AppDatePickerDialog
 import com.example.diarytripeljump.ui.components.ToggleChip
@@ -89,7 +90,7 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
     val view = remember(shots, scope) { RunUpTarget.build(shots, scope, now) }
 
     val scopeLabel = when (val s = scope) {
-        RunUpScope.Last -> sessions.firstOrNull()?.label ?: "последняя тренировка"
+        RunUpScope.Last -> sessions.firstOrNull { it.id == view?.shots?.firstOrNull()?.sourceId }?.label ?: "последняя тренировка"
         is RunUpScope.Session -> sessions.firstOrNull { it.id == s.id }?.label ?: "выбранная тренировка"
         is RunUpScope.Days -> if (s.days <= 31) "за месяц" else "за 3 месяца"
         RunUpScope.All -> "за всё время"
@@ -115,6 +116,22 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                     ToggleChip("3 месяца", scope == RunUpScope.Days(91), { scope = RunUpScope.Days(91) })
                     ToggleChip("Всё время", scope == RunUpScope.All, { scope = RunUpScope.All })
                     ToggleChip("Период…", scope is RunUpScope.Period, { pickingFrom = true })
+                }
+            }
+            if (view != null) item(key = "stability") {
+                val stats = remember(view) { view.stability() }
+                fun number(value: Double) = String.format(Locale("ru"), "%.2f", value)
+                AppCard {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Стабильность разбега", style = MaterialTheme.typography.titleMedium)
+                        Text(stats.spread?.let { "Разброс · " + number(it) + " ст." }
+                            ?: "Для оценки разброса нужны хотя бы две отметки.")
+                        Text("Среднее расстояние до линии · " + number(stats.meanDistance) + " ст.")
+                        Text("Заступы · " + view.fouls + " из " + view.shots.size +
+                            String.format(Locale("ru"), " (%.1f %%)", stats.foulPercent))
+                        Text("Чем меньше разброс, тем стабильнее постановка стопы. Нулевой разброс возможен и при одинаковых заступах.",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    }
                 }
             }
             item(key = "target") {

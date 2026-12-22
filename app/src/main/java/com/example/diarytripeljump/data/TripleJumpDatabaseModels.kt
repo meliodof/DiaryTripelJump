@@ -67,7 +67,9 @@ data class Competition(
     val qualificationDate: Long? = null,
     val qualificationTime: String? = null,
     val finalDate: Long? = null,
-    val finalTime: String? = null
+    val finalTime: String? = null,
+    /** null — определять уровень по текущему названию. */
+    val levelOverride: String? = null
 )
 
 enum class CompetitionStatus { ONGOING, UPCOMING, COMPLETED, SKIPPED, CANCELLED }

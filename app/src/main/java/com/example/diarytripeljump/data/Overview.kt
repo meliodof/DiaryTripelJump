@@ -81,6 +81,17 @@ fun runUpShots(trainings: List<TrainingWithExercises>, competitions: List<Compet
         part(c.qualificationRunUpJson, c.qualificationDate ?: c.date, AttemptNotes::qualificationKey) + part(c.runUpJson, c.finalDate ?: c.date, AttemptNotes::finalKey)
     }).sortedBy { it.date }
 
+/** Разброс относительно среднего и расстояние до линии — разные характеристики. */
+data class RunUpStability(val spread: Double?, val meanDistance: Double, val foulPercent: Double)
+
+fun RunUpView.stability(): RunUpStability {
+    val mean = shots.map { it.feet }.average()
+    val spread = if (shots.size < 2) null else kotlin.math.sqrt(
+        shots.sumOf { (it.feet - mean) * (it.feet - mean) } / shots.size
+    )
+    return RunUpStability(spread, shots.map { abs(it.feet) }.average(), 100.0 * fouls / shots.size)
+}
+
 object RunUpTarget {
     /** Смещение меньше этого (в стопах) — отметку не двигать. */
     const val TOLERANCE = 0.25

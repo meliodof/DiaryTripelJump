@@ -141,7 +141,6 @@ import com.example.diarytripeljump.data.formatNumber
 import com.example.diarytripeljump.ui.components.AppCard
 import com.example.diarytripeljump.ui.components.pluralRu
 import androidx.compose.material.icons.filled.EmojiEvents
-import androidx.compose.material.icons.filled.Lightbulb
 import com.example.diarytripeljump.ui.components.ChartWindow
 import com.example.diarytripeljump.ui.components.pinchZoom
 import com.example.diarytripeljump.ui.components.AppScreenScaffold
@@ -187,7 +186,6 @@ fun AnalyticsScreen(
     onOpenVisualization: () -> Unit,
     onOpenPeriodTotals: () -> Unit,
     onOpenPreparation: () -> Unit = {},
-    onOpenAssistant: () -> Unit = {},
     onOpenRunUp: () -> Unit = {}
 ) {
     val cs = MaterialTheme.colorScheme
@@ -242,7 +240,6 @@ fun AnalyticsScreen(
                 }
             }
             item(key = "preparation") {
-                val last = remember(competitions) { com.example.diarytripeljump.data.PrepAnalysis.starts(competitions, now).firstOrNull() }
                 AppCard(modifier = Modifier.coachTarget("analytics.preparation"), onClick = onOpenPreparation) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -253,8 +250,7 @@ fun AnalyticsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Подготовка к старту", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                             Text(
-                                last?.let { "Что было в подготовке к «${it.competition.name}» и чем она отличалась от подготовки к лучшему старту" }
-                                    ?: "Нагрузка, разбег и показатели перед стартом; сравнение подготовок",
+                                "Ориентир прыжка, подсказка и сравнение подготовки к разным стартам",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant
                             )
@@ -282,25 +278,7 @@ fun AnalyticsScreen(
                     }
                 }
             }
-            item(key = "assistant") {
-                AppCard(modifier = Modifier.coachTarget("analytics.assistant"), onClick = onOpenAssistant) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        IconBadge(icon = Icons.Default.Lightbulb, tint = cs.secondary, size = 48.dp, iconSize = 26.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Спросить дневник", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
-                            Text(
-                                "Итоги недели, рекорды, упражнение, нагрузка, заметки — ответ по вашим данным",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
+
         }
     }
 }
@@ -478,7 +456,11 @@ private fun ChartCard(
                 .takeIf { it.points.isNotEmpty() }
         }
     }
-    val unitOverride = if (chart.aggregation == Aggregation.WEEK_COUNT && plots.none { it.series.group == SeriesGroup.TRAINING }) "попыток" else null
+    val unitOverride = when {
+        chart.aggregation != Aggregation.WEEK_COUNT || plots.any { it.series.group == SeriesGroup.TRAINING } -> null
+        plots.any { it.series.group == SeriesGroup.WELLBEING } -> "записей"
+        else -> "попыток"
+    }
     // на весь экран: состояние переживает поворот экрана
     var expanded by rememberSaveable(chart.id) { mutableStateOf(true) }
     var fullscreen by rememberSaveable(chart.id) { mutableStateOf(false) }
@@ -544,7 +526,8 @@ private fun ChartCard(
                                     Text(series.title, style = MaterialTheme.typography.bodyMedium, color = cs.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                                 Text(
-                                    listOfNotNull(series.last?.let { "последний ${ChartData.formatTrim(it, ChartData.maxDecimals(series.unit))} ${series.unit}" }, "${series.attempts} попыток").joinToString(" · "),
+                                    if (series.group == SeriesGroup.WELLBEING) "Дней с оценкой · " + series.samples.size
+                                    else listOfNotNull(series.last?.let { "последний ${ChartData.formatTrim(it, ChartData.maxDecimals(series.unit))} ${series.unit}" }, "${series.attempts} попыток").joinToString(" · "),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant
                                 )
@@ -1117,7 +1100,8 @@ private fun SeriesPicker(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(s.title, style = MaterialTheme.typography.bodyMedium, color = if (selected) cs.onPrimaryContainer else cs.onSurface)
                     Text(
-                        "${s.group.label} · ${s.samples.size} дней · ${s.attempts} попыток",
+                        if (s.group == SeriesGroup.WELLBEING) "Самочувствие · дней с оценкой " + s.samples.size
+                        else "${s.group.label} · ${s.samples.size} дней · ${s.attempts} попыток",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant
                     )

@@ -6,6 +6,9 @@ import com.example.diarytripeljump.data.RunUpAttempt
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import com.example.diarytripeljump.data.DailyWellbeing
+import com.example.diarytripeljump.data.CompetitionLevel
+import com.example.diarytripeljump.data.levelLabel
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -159,10 +162,12 @@ fun CompetitionsScreen(
     // Modal Dialog: Add Competition
     if (showAddDialog) {
         AddOrEditCompetitionDialog(
+            viewModel = viewModel,
             competitionToEdit = null,
             onDismiss = { showAddDialog = false },
-            onConfirm = { name, country, city, streetAndNumber, eventTime, hasQual, qualStandard, didNotQual, placement, attemptsJson, date, runUpJson, qualification, periodStart, periodEnd, qualificationDate, qualificationTime, finalDate, finalTime ->
+            onConfirm = { name, country, city, streetAndNumber, eventTime, hasQual, qualStandard, didNotQual, placement, attemptsJson, date, runUpJson, qualification, periodStart, periodEnd, qualificationDate, qualificationTime, finalDate, finalTime, levelOverride, ratings ->
                 viewModel.addCompetition(
+                    ratings = ratings,
                     name = name,
                     country = country,
                     city = city,
@@ -182,7 +187,8 @@ fun CompetitionsScreen(
                     qualificationDate = qualificationDate,
                     qualificationTime = qualificationTime,
                     finalDate = finalDate,
-                    finalTime = finalTime
+                    finalTime = finalTime,
+                    levelOverride = levelOverride
                 )
                 showAddDialog = false
             }
@@ -190,43 +196,8 @@ fun CompetitionsScreen(
     }
 
     // Modal Dialog: Edit Competition
-    if (editingCompetition != null) {
-        AddOrEditCompetitionDialog(
-            competitionToEdit = editingCompetition,
-            onDismiss = { editingCompetition = null },
-            onConfirm = { name, country, city, streetAndNumber, eventTime, hasQual, qualStandard, didNotQual, placement, attemptsJson, date, runUpJson, qualification, periodStart, periodEnd, qualificationDate, qualificationTime, finalDate, finalTime ->
-                val fullAddr = listOfNotNull(country, city, streetAndNumber).joinToString(", ")
-                val updated = editingCompetition!!.copy(
-                    name = name,
-                    country = country,
-                    city = city,
-                    streetAndNumber = streetAndNumber,
-                    location = fullAddr,
-                    address = fullAddr,
-                    eventTime = eventTime,
-                    hasQualification = hasQual,
-                    qualificationStandard = qualStandard,
-                    didNotQualifyForFinal = didNotQual,
-                    placement = placement,
-                    attemptsJson = attemptsJson,
-                    date = date,
-                    runUpJson = runUpJson,
-                    qualificationAttemptsJson = qualification.attemptsJson,
-                    qualificationRunUpJson = qualification.runUpJson,
-                    qualifiedForFinal = qualification.qualified,
-                    periodStartDate = periodStart,
-                    periodEndDate = periodEnd,
-                    qualificationDate = qualificationDate,
-                    qualificationTime = qualificationTime,
-                    finalDate = finalDate,
-                    finalTime = finalTime
-                )
-                confirm.save("Соревнование «${updated.name}»") {
-                    viewModel.updateCompetition(updated)
-                    editingCompetition = null
-                }
-            }
-        )
+    editingCompetition?.let { competition ->
+        EditCompetitionDialog(competition, viewModel) { editingCompetition = null }
     }
 
     // Комментарии к попыткам старта
@@ -403,6 +374,7 @@ fun CompetitionCardItem(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    competition.levelLabel()?.let { StatusPill(it, cs.onSecondaryContainer, cs.secondaryContainer) }
                     when {
                         isSkipped -> StatusPill("Пропущено", cs.onErrorContainer, cs.errorContainer, icon = Icons.Default.Block)
                         isToday -> StatusPill("Сегодня", cs.onPrimary, cs.primary)
@@ -562,6 +534,7 @@ private fun CompetitionInfoRow(icon: ImageVector, text: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddOrEditCompetitionDialog(
+    viewModel: DiaryViewModel,
     competitionToEdit: Competition?,
     onDismiss: () -> Unit,
     onConfirm: (
@@ -583,9 +556,13 @@ fun AddOrEditCompetitionDialog(
         qualificationDate: Long?,
         qualificationTime: String?,
         finalDate: Long?,
-        finalTime: String?
+        finalTime: String?,
+        levelOverride: String?,
+        ratings: List<DailyWellbeing>
     ) -> Unit
 ) {
+    var levelOverride by remember { mutableStateOf(competitionToEdit?.levelOverride) }
+    var levelMenu by remember { mutableStateOf(false) }
     var nameText by remember { mutableStateOf(competitionToEdit?.name ?: "") }
 
     // Country Fixed to Россия
@@ -665,6 +642,9 @@ fun AddOrEditCompetitionDialog(
     var qualRunUpAttempts by remember { mutableStateOf(RunUp.decode(competitionToEdit?.qualificationRunUpJson)) }
     var showQualRunUpDialog by remember { mutableStateOf(false) }
     val showFinal = !hasQual || qualified
+    val wellbeingDraft = remember { WellbeingDraft() }
+    val eventDays = listOfNotNull(qualificationDateMillis.takeIf { hasQual }, finalDateMillis.takeIf { showFinal })
+        .map { com.example.diarytripeljump.data.startOfDay(it) }.distinct()
 
     var showNameError by remember { mutableStateOf(false) }
 
@@ -698,6 +678,21 @@ fun AddOrEditCompetitionDialog(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Box {
+                    val auto = CompetitionLevel.infer(nameText) ?: "не определён"
+                    OutlinedButton(onClick = { levelMenu = true }, modifier = Modifier.fillMaxWidth().coachTarget("comp.level")) {
+                        Text("Уровень · " + (levelOverride ?: "Авто ($auto)"))
+                    }
+                    DropdownMenu(expanded = levelMenu, onDismissRequest = { levelMenu = false }) {
+                        DropdownMenuItem(text = { Text("По названию · $auto") },
+                            onClick = { levelOverride = null; levelMenu = false })
+                        CompetitionLevel.choices.forEach { level ->
+                            DropdownMenuItem(text = { Text(level) },
+                                onClick = { levelOverride = level; levelMenu = false })
+                        }
+                    }
+                }
 
                 FormSectionTitle("Где и когда")
 
@@ -814,6 +809,7 @@ fun AddOrEditCompetitionDialog(
                     Text(scheduleError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
 
+                WellbeingFields(viewModel, eventDays, wellbeingDraft)
                 FormSectionTitle("Результат")
 
                 ExpandableTextField(
@@ -956,7 +952,8 @@ fun AddOrEditCompetitionDialog(
                             qualificationDateMillis.takeIf { hasQual },
                             qualificationTimeText.trim().takeIf { hasQual && it.isNotBlank() },
                             finalDateMillis.takeIf { showFinal },
-                            finalTimeText.trim().takeIf { showFinal && it.isNotBlank() }
+                            finalTimeText.trim().takeIf { showFinal && it.isNotBlank() },
+                            levelOverride, wellbeingDraft.forDates(eventDays)
                         )
                     } else if (nameText.isBlank()) {
                         showNameError = true
@@ -1197,4 +1194,48 @@ private fun formatDate(timestamp: Long): String {
         else -> ""
     }
     return "$day $month ${calendar[Calendar.YEAR]}"
+}
+
+
+@Composable
+internal fun EditCompetitionDialog(competition: Competition, viewModel: DiaryViewModel, dismiss: () -> Unit) {
+    val confirm = LocalConfirm.current
+    AddOrEditCompetitionDialog(
+        viewModel = viewModel,
+        competitionToEdit = competition,
+        onDismiss = { dismiss() },
+        onConfirm = { name, country, city, streetAndNumber, eventTime, hasQual, qualStandard, didNotQual, placement, attemptsJson, date, runUpJson, qualification, periodStart, periodEnd, qualificationDate, qualificationTime, finalDate, finalTime, levelOverride, ratings ->
+            val fullAddr = listOfNotNull(country, city, streetAndNumber).joinToString(", ")
+            val updated = competition.copy(
+                name = name,
+                country = country,
+                city = city,
+                streetAndNumber = streetAndNumber,
+                location = fullAddr,
+                address = fullAddr,
+                eventTime = eventTime,
+                hasQualification = hasQual,
+                qualificationStandard = qualStandard,
+                didNotQualifyForFinal = didNotQual,
+                placement = placement,
+                attemptsJson = attemptsJson,
+                date = date,
+                runUpJson = runUpJson,
+                qualificationAttemptsJson = qualification.attemptsJson,
+                qualificationRunUpJson = qualification.runUpJson,
+                qualifiedForFinal = qualification.qualified,
+                periodStartDate = periodStart,
+                periodEndDate = periodEnd,
+                qualificationDate = qualificationDate,
+                qualificationTime = qualificationTime,
+                finalDate = finalDate,
+                finalTime = finalTime,
+                levelOverride = levelOverride
+            )
+            confirm.save("Соревнование «${updated.name}»") {
+                viewModel.updateCompetition(updated, ratings)
+                dismiss()
+            }
+        }
+    )
 }

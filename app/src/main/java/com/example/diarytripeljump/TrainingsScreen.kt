@@ -49,7 +49,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.imePadding
+import com.example.diarytripeljump.data.DailyWellbeing
 import com.example.diarytripeljump.data.EntryRules
+import com.example.diarytripeljump.data.Competition
+import com.example.diarytripeljump.data.CompetitionStatus
+import com.example.diarytripeljump.data.levelLabel
+import com.example.diarytripeljump.data.performanceDates
 import com.example.diarytripeljump.ui.theme.NumberLarge
 import com.example.diarytripeljump.data.RecordSummary
 import com.example.diarytripeljump.data.InventoryItem
@@ -139,6 +144,14 @@ fun TrainingsScreen(
         }
     }
 
+    val dayStarts = remember(competitionsList, selectedDateMillis) {
+        val day = selectedDateMillis?.let { startOfDay(it) }
+        competitionsList.filter { day != null && day in it.performanceDates() }
+    }
+    var editingStart by remember { mutableStateOf<Competition?>(null) }
+    editingStart?.let { start ->
+        EditCompetitionDialog(start, viewModel) { editingStart = null }
+    }
     val filteredTrainings = remember(trainingsList, selectedDateMillis) {
         if (selectedDateMillis == null) {
             trainingsList
@@ -149,6 +162,7 @@ fun TrainingsScreen(
         }
     }
 
+    val recordCount = filteredTrainings.size + dayStarts.size
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val deletionHost = remember { SnackbarHostState() }
@@ -243,8 +257,8 @@ fun TrainingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     SectionHeader(
                         title = if (selectedDateMillis != null) formatDayTitle(selectedDateMillis!!) else "Все тренировки",
-                        subtitle = if (filteredTrainings.isEmpty()) "Записей нет"
-                        else "${filteredTrainings.size} ${pluralRu(filteredTrainings.size, "запись", "записи", "записей")}",
+                        subtitle = if (recordCount == 0) "Записей нет"
+                        else "${recordCount} ${pluralRu(recordCount, "запись", "записи", "записей")}",
                         actionLabel = if (selectedDateMillis != null) "Показать все" else null,
                         onAction = { selectedDateMillis = null }
                     )
@@ -262,7 +276,7 @@ fun TrainingsScreen(
                             }
                         }
                     }
-                    if (selectedDateMillis != null) {
+                    if (selectedDateMillis != null && dayStarts.isEmpty()) {
                         AssistChip(
                             onClick = {
                                 if (activeTrainingsOnSelectedDay) {
@@ -288,6 +302,31 @@ fun TrainingsScreen(
                 }
             }
 
+            items(dayStarts, key = { "competition-" + it.id }) { start ->
+                val day = selectedDateMillis?.let { startOfDay(it) }
+                val stages = buildList {
+                    if (start.hasQualification && start.qualificationDate?.let { startOfDay(it) } == day) {
+                        add(listOfNotNull("Квалификация", start.qualificationTime).joinToString(" · "))
+                    }
+                    if (start.hasQualification && start.qualifiedForFinal && start.finalDate?.let { startOfDay(it) } == day) {
+                        add(listOfNotNull("Финал", start.finalTime).joinToString(" · "))
+                    }
+                    if (isEmpty()) add(listOfNotNull("Выступление", start.eventTime).joinToString(" · "))
+                }
+                AppCard(containerColor = MaterialTheme.colorScheme.secondaryContainer) {
+                    Column(Modifier.fillMaxWidth().clickable { editingStart = start }.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(listOfNotNull("Соревнование", start.levelLabel()).joinToString(" · "),
+                            style = MaterialTheme.typography.labelLarge)
+                        Text(start.name, style = MaterialTheme.typography.titleMedium)
+                        if (start.status == CompetitionStatus.SKIPPED) Text("Старт пропущен")
+                        else stages.forEach { Text(it) }
+                        listOfNotNull(start.city, start.streetAndNumber).filter { it.isNotBlank() }
+                            .joinToString(", ").takeIf { it.isNotBlank() }?.let { Text(it) }
+                        TextButton(onClick = { editingStart = start }) { Text("Изменить соревнование") }
+                    }
+                }
+            }
             if (filteredTrainings.isNotEmpty()) {
                 items(filteredTrainings, key = { it.training.id }) { trainingItem ->
                     TrainingSessionCard(
@@ -311,7 +350,7 @@ fun TrainingsScreen(
                         onOpenExercise = { openedExercise = it }
                     )
                 }
-            } else {
+            } else if (dayStarts.isEmpty()) {
                 item {
                     EmptyState(
                         icon = Icons.Default.EventAvailable,
@@ -491,15 +530,17 @@ fun TrainingsScreen(
     // New Training Dialog
     if (showAddTrainingDialog) {
         AddTrainingDialog(
+            viewModel = viewModel,
             history = trainingsList,
             exercisesList = exercisesList,
             initialDate = selectedDateMillis ?: System.currentTimeMillis(),
             existingInputs = emptyList(),
             dialogTitle = "Новая тренировка",
             onDismiss = { showAddTrainingDialog = false },
-            onConfirm = { date, exerciseInputs, notes, durationMinutes, completed ->
+            onConfirm = { date, exerciseInputs, notes, durationMinutes, completed, ratings ->
                 viewModel.addTrainingSession(
                     completed = completed,
+                    ratings = ratings,
                     date = date,
                     trainingType = TrainingType.STRENGTH,
                     intensity = 8,
@@ -536,6 +577,7 @@ fun TrainingsScreen(
         }
 
         AddTrainingDialog(
+            viewModel = viewModel,
             history = trainingsList,
             exercisesList = exercisesList,
             initialDate = session.date,
@@ -547,9 +589,10 @@ fun TrainingsScreen(
             dialogTitle = "Тренировка",
             allowExerciseReorder = true,
             onDismiss = { editingTrainingItem = null },
-            onConfirm = { date, exerciseInputs, notes, durationMinutes, completed ->
+            onConfirm = { date, exerciseInputs, notes, durationMinutes, completed, ratings ->
                 viewModel.updateTrainingSessionWithExercises(
                     completed = completed,
+                    ratings = ratings,
                     sessionId = session.id,
                     date = date,
                     exerciseInputs = exerciseInputs,
@@ -1068,6 +1111,7 @@ private fun NoteLine(text: String, modifier: Modifier = Modifier, maxLines: Int 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AddTrainingDialog(
+    viewModel: DiaryViewModel,
     exercisesList: List<Exercise>,
     initialDate: Long,
     /** true — сохранённая тренировка со своим временем; у новой подставляется текущее время. */
@@ -1087,7 +1131,8 @@ fun AddTrainingDialog(
         exerciseInputs: List<ExerciseResultInput>,
         notes: String,
         durationMinutes: Int?,
-        completed: Boolean?
+        completed: Boolean?,
+        ratings: List<DailyWellbeing>
     ) -> Unit,
     onSaveExercise: (ExerciseConfig) -> Unit,
     onUpdateExercise: (Exercise, ExerciseConfig) -> Unit = { _, _ -> },
@@ -1102,6 +1147,7 @@ fun AddTrainingDialog(
     val confirm = LocalConfirm.current
     // дату и время можно поменять и у новой, и у сохранённой тренировки; за день тренировок может быть несколько.
     // Новой тренировке предлагается привычное время начала, а пока тренировок нет — текущее время.
+    val wellbeingDraft = remember { WellbeingDraft() }
     var trainingDate by remember {
         mutableLongStateOf(
             if (keepInitialTime) initialDate
@@ -1222,6 +1268,7 @@ fun AddTrainingDialog(
                     Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
 
+                WellbeingFields(viewModel, listOf(startOfDay(trainingDate)), wellbeingDraft)
                 ExpandableTextField(
                     value = trainingNotes,
                     onValueChange = { trainingNotes = it.take(NOTES_MAX) },
@@ -1330,7 +1377,7 @@ fun AddTrainingDialog(
                         if (addedExerciseInputs.isNotEmpty()) {
                             showSaveConfirmDialog = true
                         } else {
-                            onConfirm(trainingDate, addedExerciseInputs, trainingNotes, durationMinutes, if (trainingDate > System.currentTimeMillis()) false else completed)
+                            onConfirm(trainingDate, addedExerciseInputs, trainingNotes, durationMinutes, if (trainingDate > System.currentTimeMillis()) false else completed, wellbeingDraft.forDates(listOf(startOfDay(trainingDate))))
                         }
                     }
                 ) {
@@ -1516,7 +1563,7 @@ fun AddTrainingDialog(
                 Button(
                     onClick = {
                         showSaveConfirmDialog = false
-                        onConfirm(trainingDate, addedExerciseInputs, trainingNotes, durationMinutes, if (trainingDate > System.currentTimeMillis()) false else completed)
+                        onConfirm(trainingDate, addedExerciseInputs, trainingNotes, durationMinutes, if (trainingDate > System.currentTimeMillis()) false else completed, wellbeingDraft.forDates(listOf(startOfDay(trainingDate))))
                     }
                 ) {
                     Text("Да, сохранить")

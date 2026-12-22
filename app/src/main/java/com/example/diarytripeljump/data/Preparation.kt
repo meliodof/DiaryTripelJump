@@ -50,8 +50,9 @@ data class Preparation(
     val runUpShorts: Int,
     val metrics: List<PrepMetric>
 ) {
-    val trainingsPerWeek: Double get() = trainings.toDouble() / weeks
-    val volumePerWeek: Double get() = volume.toDouble() / weeks
+    val days: Int get() = ((to - from) / 86_400_000.0).roundToInt().coerceAtLeast(1)
+    val trainingsPerWeek: Double get() = trainings * 7.0 / days
+    val volumePerWeek: Double get() = volume * 7.0 / days
     val runUpAttempts: Int get() = runUpHits + runUpFouls + runUpShorts
     /** Доля заступов среди попыток с отметкой разбега, %; null — отметок нет. */
     val foulShare: Double? get() = if (runUpAttempts == 0) null else runUpFouls * 100.0 / runUpAttempts
@@ -101,15 +102,18 @@ object PrepAnalysis {
         weeks: Int,
         trainings: List<TrainingWithExercises>,
         competitions: List<Competition>,
-        series: List<AnalyticsSeries>
+        series: List<AnalyticsSeries>,
+        fromInclusive: Long? = null,
+        untilExclusive: Long? = null
     ): Preparation {
-        val to = startOfDay(start.resultDate)
-        val from = to - weeks * 7 * DAY
-        val part = ((to - from) / 3).coerceAtLeast(7 * DAY)
+        val to = untilExclusive ?: startOfDay(start.resultDate)
+        val from = fromInclusive ?: (to - weeks * 7 * DAY)
+        require(from < to && to <= startOfDay(start.resultDate))
+        val part = (to - from) / 3
         val inPeriod = trainings.filter { it.training.date in from until to }
         val done = inPeriod.filter { it.training.phaseAt(to - 1) == TrainingPhase.DONE }
         val shots = runUpShots(trainings, competitions).filter { it.date in from until to }
-        val metrics = series.filter { it.group != SeriesGroup.START && it.group != SeriesGroup.TRAINING }.mapNotNull { s ->
+        val metrics = series.filter { it.group != SeriesGroup.WELLBEING && it.group != SeriesGroup.START && it.group != SeriesGroup.TRAINING }.mapNotNull { s ->
             val samples = s.samples.filter { it.date in from until to && it.values.isNotEmpty() }
             fun best(list: List<SeriesSample>) = list.flatMap { it.values }.let { v -> if (v.isEmpty()) null else if (s.lowerIsBetter) v.min() else v.max() }
             val first = best(samples.filter { it.date < from + part }) ?: return@mapNotNull null
@@ -127,6 +131,12 @@ object PrepAnalysis {
             runUpShorts = shots.count { it.feet < 0 },
             metrics = metrics
         )
+    }
+
+    fun bestInPeriod(series: AnalyticsSeries, from: Long, to: Long): Double? {
+        val values = series.samples.asSequence().filter { it.date in from until to }
+            .flatMap { it.values.asSequence() }
+        return if (series.lowerIsBetter) values.minOrNull() else values.maxOrNull()
     }
 
     /** Лучший старт среди [all], кроме [except]: с ним по умолчанию сравнивается выбранный. */

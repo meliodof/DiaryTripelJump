@@ -11,6 +11,7 @@ enum class SeriesGroup(val label: String) {
     START("Старты"),
     EXERCISE("Упражнения"),
     BODY("Вес и рост"),
+    WELLBEING("Самочувствие"),
     RUN_UP("Разбег"),
     TRAINING("Тренировки")
 }

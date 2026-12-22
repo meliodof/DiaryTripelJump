@@ -80,7 +80,6 @@ object Routes {
     const val PERIOD_TOTALS = "analytics/period-totals"
     const val VISUALIZATION = "analytics/visualization"
     const val PREPARATION = "analytics/preparation"
-    const val ASSISTANT = "analytics/assistant"
     const val RUNUP = "analytics/runup"
 }
 
@@ -264,7 +263,6 @@ fun MainScreen(
                             onOpenPeriodTotals = { navController.navigate(Routes.PERIOD_TOTALS) { launchSingleTop = true } },
                             onOpenVisualization = { navController.navigate(Routes.VISUALIZATION) { launchSingleTop = true } },
                             onOpenPreparation = { navController.navigate(Routes.PREPARATION) { launchSingleTop = true } },
-                            onOpenAssistant = { navController.navigate(Routes.ASSISTANT) { launchSingleTop = true } },
                             onOpenRunUp = { navController.navigate(Routes.RUNUP) { launchSingleTop = true } }
                         )
                     }
@@ -288,22 +286,6 @@ fun MainScreen(
                         popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(250)) + fadeOut(tween(250)) }
                     ) {
                         PreparationScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
-                    }
-                    composable(
-                        route = Routes.ASSISTANT,
-                        enterTransition = { slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(250)) + fadeIn(tween(250)) },
-                        exitTransition = { fadeOut(tween(TAB_EXIT_MS)) },
-                        popEnterTransition = { fadeIn(tween(TAB_ENTER_MS)) },
-                        popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(250)) + fadeOut(tween(250)) }
-                    ) {
-                        AssistantScreen(
-                            viewModel = viewModel,
-                            onBack = { navController.popBackStack() },
-                            onNavigate = { route ->
-                                if (TopLevelDestination.entries.any { it.route == route }) navController.navigateTopLevel(route)
-                                else navController.navigate(route) { launchSingleTop = true }
-                            }
-                        )
                     }
                     composable(
                         route = Routes.VISUALIZATION,
@@ -428,7 +410,11 @@ private fun AppNavigationBar(
                     Icon(if (selected) item.selectedIcon else item.icon,
                         contentDescription = if (selected) null else item.label)
                 },
-                label = { Text(item.label, style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.weight(if (selected) 1.85f else 1f),
+                label = {
+                    Text(item.label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                        softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                },
                 alwaysShowLabel = false
             )
         }

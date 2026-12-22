@@ -33,7 +33,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ComplexExercise::class,
         ExerciseGoal::class,
         RunUpMeasurement::class,
-        BodyMeasurement::class
+        BodyMeasurement::class,
+        DailyWellbeing::class
     ],
     version = TripleJumpDatabase.CURRENT_VERSION,
     exportSchema = true
@@ -61,6 +62,7 @@ abstract class TripleJumpDatabase : RoomDatabase() {
     abstract fun exerciseComplexDao(): ExerciseComplexDao
     abstract fun exerciseGoalDao(): ExerciseGoalDao
     abstract fun runUpMeasurementDao(): RunUpMeasurementDao
+    abstract fun wellbeingDao(): WellbeingDao
     abstract fun bodyMeasurementDao(): BodyMeasurementDao
 
     companion object {
@@ -334,16 +336,28 @@ abstract class TripleJumpDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_31_32 = object : Migration(31, 32) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE competitions ADD COLUMN levelOverride TEXT")
+            }
+        }
+
+        internal val MIGRATION_32_33 = object : Migration(32, 33) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS daily_wellbeing (day INTEGER NOT NULL, physical INTEGER, mental INTEGER, note TEXT, PRIMARY KEY(day))")
+            }
+        }
+
         internal val ALL_MIGRATIONS = arrayOf(
             MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17,
             MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24,
-            MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31
+            MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33
         )
 
         const val DATABASE_NAME = "triple_jump_database"
 
         // Уже выпущенную версию не меняем: любое изменение схемы — новая версия и новая миграция
-        const val CURRENT_VERSION = 31
+        const val CURRENT_VERSION = 33
 
         /** Самая старая версия, которую можно перенести без потери данных. */
         const val MIN_MIGRATABLE_VERSION = 11

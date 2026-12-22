@@ -18,6 +18,17 @@ object TitleGrammar {
     const val SPIKES_PHRASE = "в шиповках"
     const val DEFAULT_LAYOUT = "AAA"
 
+    // Первые три позиции по-прежнему описывают автоматическую сборку названия.
+    private const val TITLE_MARKER = "|title:"
+    fun manualTitle(layout: String?): String? =
+        layout?.substringAfter(TITLE_MARKER, "")?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun withTitle(layout: String?, title: String?): String? {
+        val positions = (layout ?: DEFAULT_LAYOUT).take(3).padEnd(3, AUTO)
+        return if (title.isNullOrBlank()) positions.takeUnless { it == DEFAULT_LAYOUT }
+        else positions + TITLE_MARKER + title.trim()
+    }
+
     private val THROW_WORDS = listOf("метани", "бросок", "броски", "бросани", "толкани", "выталкиван", "выбрасыван")
     private val OVER_ROOTS = listOf("барьер", "планк")
     private val ONTO_ROOTS = listOf("тумб", "скам", "плинт", "ступен", "ящик", "горк")
@@ -191,6 +202,7 @@ object TitleGrammar {
         /** Остальные снаряды (название и значение): «с блином 10 кг и через барьер 76 см». */
         extra: List<Pair<String, String>> = emptyList()
     ): String {
+        manualTitle(layout)?.let { return it }
         var base = name.trim()
         if (inSpikes) base = base.replace(NAME_SPIKES_TAIL, "")
         val leg = legPhrase(isSingleLeg, legSide)?.takeUnless { nameHasLeg(base, legSide) }

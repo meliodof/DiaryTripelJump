@@ -130,7 +130,8 @@ fun ExerciseEditorDialog(
     }
 
     // название до свойств и его продолжение после них: «Прыжки» + в шиповках + «с разбега»
-    val startSplit = remember { splitName(start?.name.orEmpty(), start?.titleLayout) }
+    val startSplit = remember { splitName(start?.name.orEmpty(), start?.titleLayout?.take(3)) }
+    var manualTitle by remember { mutableStateOf(TitleGrammar.manualTitle(start?.titleLayout)) }
     var name by remember { mutableStateOf(startSplit.first) }
     var nameAfter by remember { mutableStateOf(startSplit.second) }
     var chosenKinds by remember { mutableStateOf(start?.category?.let(ExerciseKinds::split)) }
@@ -212,17 +213,18 @@ fun ExerciseEditorDialog(
     val inventoryMissing = hasInventory && picked.isEmpty()
     fun valueError(p: PickedInventory): String? = if (p.unit != null) EntryRules.inventoryValueError(p.valueText, p.unit) else null
     val inventoryValueError = if (hasInventory) picked.firstNotNullOfOrNull { valueError(it) } else null
-    val canSave = name.isNotBlank() && !inventoryMissing && inventoryValueError == null
+    val baseName = name.ifBlank { manualTitle.orEmpty().trim() }
+    val canSave = manualTitle?.isBlank() != true && baseName.isNotBlank() && !inventoryMissing && inventoryValueError == null
     val fields = inventoryFields()
     val inventoryText = RecordsEngine.variantInventory(fields.name, fields.unit, fields.value, unit)
-    val suggestedKinds = ExerciseKinds.suggest(joinName(name, nameAfter), fields.name)
+    val suggestedKinds = ExerciseKinds.suggest(joinName(baseName, nameAfter), fields.name)
     val kinds = chosenKinds ?: (listOfNotNull(initialCategory) + suggestedKinds).distinct()
     val category = kinds.joinToString(ExerciseKinds.separator).ifBlank { ExerciseKinds.OTHER }
     val anyBlock = inSpikes || singleLeg || hasInventory
     // продолжение имеет смысл, только когда есть свойства, после которых оно идёт
     val tail = if (anyBlock) nameAfter.trim() else ""
-    val fullName = joinName(name, tail)
-    val savedLayout = layoutWithContinuation(layout, name, tail)
+    val fullName = joinName(baseName, tail)
+    val savedLayout = layoutWithContinuation(layout, baseName, tail)
     val preview = RecordsEngine.exerciseTitle(
         joinName(name.ifBlank { "Название" }, tail), singleLeg, legSide, inSpikes,
         fields.name, fields.unit, fields.value, unit, layoutWithContinuation(layout, name.ifBlank { "Название" }, tail)
@@ -270,7 +272,7 @@ fun ExerciseEditorDialog(
                                             inSpikes = inSpikes,
                                             // у разбега своя форма результата, единица не выбирается
                                             unit = if (RunUp.isExercise(fullName)) ResultUnit.CM else unit,
-                                            titleLayout = savedLayout.takeIf { it != TitleGrammar.DEFAULT_LAYOUT }
+                                            titleLayout = TitleGrammar.withTitle(savedLayout, manualTitle)
                                         )
                                     )
                                 }
@@ -331,8 +333,8 @@ fun ExerciseEditorDialog(
                                     },
                                     label = { Text("Основа названия") },
                                     placeholder = { Text("Например, прыжки") },
-                                    isError = showErrors && name.isBlank(),
-                                    supportingText = if (showErrors && name.isBlank()) {
+                                    isError = showErrors && baseName.isBlank(),
+                                    supportingText = if (showErrors && baseName.isBlank()) {
                                         { Text("Введите название") }
                                     } else null,
                                     singleLine = false,
@@ -388,11 +390,24 @@ fun ExerciseEditorDialog(
                                     )
                                     HorizontalDivider(color = cs.outlineVariant)
                                     BuilderLabel("В тренировках и рекордах")
-                                    Text(
-                                        styledTitle(preview, name.trim().ifBlank { "Название" }),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = cs.onSurface
-                                    )
+                                    if (manualTitle == null) {
+                                        Text(
+                                            styledTitle(preview, name.trim().ifBlank { "Название" }),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = cs.onSurface
+                                        )
+                                        TextButton(onClick = { manualTitle = if (name.isBlank()) "" else preview }) { Text("Изменить название") }
+                                    } else {
+                                        OutlinedTextField(
+                                            value = manualTitle.orEmpty(),
+                                            onValueChange = { manualTitle = it },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            label = { Text("Итоговое название") },
+                                            isError = manualTitle.isNullOrBlank(),
+                                            supportingText = { Text(if (manualTitle.isNullOrBlank()) "Введите название" else "При изменении блоков название останется прежним.") }
+                                        )
+                                        TextButton(onClick = { manualTitle = null }) { Text("Вернуть автоматическое") }
+                                    }
                                 }
                             }
                         }

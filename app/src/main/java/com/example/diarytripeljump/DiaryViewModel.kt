@@ -306,34 +306,20 @@ class DiaryViewModel(
             rows.map { it.copy(isPersonalBest = overall != null && it.best >= overall) }
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, AppSharing, emptyList())
 
-    /** Замеры веса и роста по датам. */
-    val bodyMeasurements: StateFlow<List<BodyMeasurement>> = repository.getBodyMeasurements()
-        .stateIn(viewModelScope, AppSharing, emptyList())
+    val wellbeing = repository.wellbeing().stateIn(viewModelScope, AppSharing, emptyList())
 
-    // --- Помощник «Спросить дневник» (см. [DiaryAssistant]) ---
-    private val _assistantMessages = MutableStateFlow<List<AssistantMessage>>(emptyList())
-
-    /** Переписка с помощником за время работы приложения (не сохраняется: вопросы могут касаться здоровья). */
-    val assistantMessages: StateFlow<List<AssistantMessage>> = _assistantMessages.asStateFlow()
-
-    fun askAssistant(question: String) {
-        val q = question.trim().take(500)
-        if (q.isEmpty()) return
-        val id = System.nanoTime()
-        _assistantMessages.value = (_assistantMessages.value + AssistantMessage(id, true, q)).takeLast(40)
-        viewModelScope.launch(Dispatchers.Default) {
-            val input = AssistantInput(
-                records = records.value, trainings = allTrainingsWithExercises.value, competitions = allCompetitions.value,
-                goals = goals.value, series = analyticsSeries.value
-            )
-            val answer = DiaryAssistant.answer(q, input)
-            _assistantMessages.value = (_assistantMessages.value + AssistantMessage(id + 1, false, answer.text, answer)).takeLast(40)
+    private suspend fun persistRatings(ratings: List<DailyWellbeing>) {
+        val today = startOfDay(System.currentTimeMillis())
+        ratings.forEach { entry ->
+            require(entry.day <= today && listOfNotNull(entry.physical, entry.mental).all { it in 1..5 })
+            if (entry.physical == null && entry.mental == null && entry.note.isNullOrBlank()) {
+                repository.removeWellbeing(entry.day)
+            } else repository.saveWellbeing(entry)
         }
     }
 
-    fun clearAssistant() {
-        _assistantMessages.value = emptyList()
-    }
+    val bodyMeasurements: StateFlow<List<BodyMeasurement>> = repository.getBodyMeasurements()
+        .stateIn(viewModelScope, AppSharing, emptyList())
 
     /** Все показатели, которые можно вывести на график в аналитике. */
     val analyticsSeries: StateFlow<List<AnalyticsSeries>> =
@@ -348,6 +334,8 @@ class DiaryViewModel(
             ChartData.buildSeries(exercises, manual, starts, body, runUp)
         }.combine(allTrainingsWithExercises) { existing, trainings ->
             existing + trainingChartSeries(trainings, System.currentTimeMillis())
+        }.combine(wellbeing) { existing, entries ->
+            existing + wellbeingSeries(entries)
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, AppSharing, emptyList())
 
     /**
@@ -822,9 +810,12 @@ class DiaryViewModel(
                 } else {
                     val kinds = (ExerciseKinds.split(existing.categoryName) + ExerciseKinds.split(cfg.category))
                         .distinct().filterNot { it == ExerciseKinds.OTHER }
-                    if (kinds.isNotEmpty()) repository.updateExercise(
-                        existing.copy(categoryName = kinds.joinToString(ExerciseKinds.separator))
+                    val custom = TitleGrammar.manualTitle(cfg.titleLayout)
+                    val updated = existing.copy(
+                        categoryName = if (kinds.isEmpty()) existing.categoryName else kinds.joinToString(ExerciseKinds.separator),
+                        titleLayout = if (custom == null) existing.titleLayout else cfg.titleLayout
                     )
+                    if (updated != existing) saveCatalogEdit(existing, updated)
                 }
             }
         }
@@ -832,7 +823,21 @@ class DiaryViewModel(
 
     /** Редактирование упражнения в справочнике: название, категория, единица, нога, шиповки, снаряд. */
     fun updateExercise(exercise: Exercise, cfg: ExerciseConfig) {
-        viewModelScope.launch { repository.updateExercise(applyConfig(exercise, cfg)) }
+        viewModelScope.launch {
+            repository.inTransaction {
+                saveCatalogEdit(exercise, applyConfig(exercise, cfg))
+            }
+        }
+    }
+
+    private suspend fun saveCatalogEdit(previous: Exercise, updated: Exercise) {
+        repository.updateExercise(updated)
+        val title = TitleGrammar.manualTitle(updated.titleLayout)
+        if (title != TitleGrammar.manualTitle(previous.titleLayout)) {
+            repository.getResultsForExercise(previous.id).first().forEach { row ->
+                repository.updateExerciseResult(row.copy(titleLayout = TitleGrammar.withTitle(row.titleLayout, title)))
+            }
+        }
     }
 
     private fun applyConfig(exercise: Exercise, cfg: ExerciseConfig): Exercise {
@@ -875,45 +880,54 @@ class DiaryViewModel(
         qualificationDate: Long? = null,
         qualificationTime: String? = null,
         finalDate: Long? = null,
-        finalTime: String? = null
+        finalTime: String? = null,
+        levelOverride: String? = null,
+        ratings: List<DailyWellbeing> = emptyList()
     ) {
         viewModelScope.launch {
             val fullAddr = address ?: listOfNotNull(country, city, streetAndNumber).joinToString(", ")
-            repository.insertCompetition(
-                Competition(
-                    name = name,
-                    country = country,
-                    city = city,
-                    streetAndNumber = streetAndNumber,
-                    location = fullAddr,
-                    address = fullAddr,
-                    eventTime = eventTime,
-                    hasQualification = hasQualification,
-                    qualificationStandard = qualificationStandard,
-                    didNotQualifyForFinal = didNotQualifyForFinal,
-                    placement = placement,
-                    attemptsJson = attemptsJson,
-                    date = date,
-                    eventType = eventType,
-                    status = CompetitionStatus.UPCOMING,
-                    runUpJson = runUpJson,
-                    qualificationAttemptsJson = qualification.attemptsJson,
-                    qualificationRunUpJson = qualification.runUpJson,
-                    qualifiedForFinal = qualification.qualified,
-                    periodStartDate = periodStartDate,
-                    periodEndDate = periodEndDate,
-                    qualificationDate = qualificationDate,
-                    qualificationTime = qualificationTime,
-                    finalDate = finalDate,
-                    finalTime = finalTime
+            repository.inTransaction {
+                persistRatings(ratings)
+                repository.insertCompetition(
+                    Competition(
+                        name = name,
+                        country = country,
+                        city = city,
+                        streetAndNumber = streetAndNumber,
+                        location = fullAddr,
+                        address = fullAddr,
+                        eventTime = eventTime,
+                        hasQualification = hasQualification,
+                        qualificationStandard = qualificationStandard,
+                        didNotQualifyForFinal = didNotQualifyForFinal,
+                        placement = placement,
+                        attemptsJson = attemptsJson,
+                        date = date,
+                        eventType = eventType,
+                        status = CompetitionStatus.UPCOMING,
+                        runUpJson = runUpJson,
+                        qualificationAttemptsJson = qualification.attemptsJson,
+                        qualificationRunUpJson = qualification.runUpJson,
+                        qualifiedForFinal = qualification.qualified,
+                        periodStartDate = periodStartDate,
+                        periodEndDate = periodEndDate,
+                        qualificationDate = qualificationDate,
+                        qualificationTime = qualificationTime,
+                        finalDate = finalDate,
+                        finalTime = finalTime,
+                        levelOverride = levelOverride
+                    )
                 )
-            )
+            }
         }
     }
 
-    fun updateCompetition(competition: Competition) {
+    fun updateCompetition(competition: Competition, ratings: List<DailyWellbeing> = emptyList()) {
         viewModelScope.launch {
-            repository.updateCompetition(competition)
+            repository.inTransaction {
+                repository.updateCompetition(competition)
+                persistRatings(ratings)
+            }
         }
     }
 
@@ -951,11 +965,13 @@ class DiaryViewModel(
         stepPhase: Double? = null,
         jumpPhase: Double? = null,
         runUpSpeed: Double? = null,
-        completed: Boolean? = false
+        completed: Boolean? = false,
+        ratings: List<DailyWellbeing> = emptyList()
     ) {
         viewModelScope.launch {
             // Тренировка и её упражнения сохраняются целиком или не сохраняются вовсе
             repository.inTransaction {
+                persistRatings(ratings)
                 val sessionId = repository.insertTrainingSession(
                     TrainingSession(
                         date = date,
@@ -1000,12 +1016,14 @@ class DiaryViewModel(
         notes: String? = null,
         /** Длительность от начала до окончания; null — время окончания не указано. */
         durationMinutes: Int? = null,
-        completed: Boolean?
+        completed: Boolean?,
+        ratings: List<DailyWellbeing> = emptyList()
     ) {
         viewModelScope.launch {
             repository.inTransaction {
                 // [date] — дата и время начала из окна тренировки
                 val current = repository.sessionById(sessionId) ?: return@inTransaction
+                persistRatings(ratings)
                 current.let { s ->
                     val newNotes = notes?.trim() ?: s.notes
                     if (date != s.date || newNotes != s.notes || durationMinutes != s.durationMinutes || completed != s.completed) {

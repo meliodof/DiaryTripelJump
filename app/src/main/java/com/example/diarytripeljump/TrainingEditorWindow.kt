@@ -22,7 +22,7 @@ internal fun TrainingEditorWindow(
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Box(Modifier.fillMaxWidth().padding(16.dp)) { title() }
                 HorizontalDivider()
-                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) { text() }
+                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) { text() }
                 HorizontalDivider()
                 Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) { confirmButton() }
             }

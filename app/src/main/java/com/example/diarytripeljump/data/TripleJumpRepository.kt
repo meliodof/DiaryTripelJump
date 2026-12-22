@@ -33,6 +33,7 @@ class TripleJumpRepository(
     suspend fun <R> inTransaction(block: suspend () -> R): R = database.withTransaction(block)
 
     suspend fun clearAllDatabaseData() {
+        database.wellbeingDao().clear()
         competitionDao.deleteAllCompetitions()
         tripleJumpResultDao.deleteAllResults()
         trainingSessionDao.deleteAllTrainings()
@@ -116,6 +117,10 @@ class TripleJumpRepository(
     // Goals
     fun getRunUpMeasurements(): Flow<List<RunUpMeasurement>> = runUpMeasurementDao.getAll()
     suspend fun insertRunUpMeasurement(measurement: RunUpMeasurement) = runUpMeasurementDao.insert(measurement)
+
+    fun wellbeing() = database.wellbeingDao().observe()
+    suspend fun saveWellbeing(entry: DailyWellbeing) = database.wellbeingDao().save(entry)
+    suspend fun removeWellbeing(day: Long) = database.wellbeingDao().remove(day)
 
     fun getBodyMeasurements(): Flow<List<BodyMeasurement>> = bodyMeasurementDao.getAll()
     suspend fun insertBodyMeasurement(measurement: BodyMeasurement): Long = bodyMeasurementDao.insert(measurement)
