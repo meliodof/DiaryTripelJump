@@ -892,7 +892,6 @@ fun TrainingSessionCard(
     val exerciseCount = trainingItem.exerciseResults.size
 
     var isExpanded by remember { mutableStateOf(false) }
-    var reordering by remember { mutableStateOf(false) }
     // названия, лучшие результаты и подписи считаются один раз, а не при каждом появлении карточки на экране
     val rowsUi = remember(trainingItem.exerciseResults, exercisesList) {
         trainingItem.exerciseResults.inSessionOrder().map { exerciseRowUi(it, exercisesList) }
@@ -918,7 +917,13 @@ fun TrainingSessionCard(
                     tint = accent
                 )
                 Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f).clickable { isExpanded = !isExpanded }) {
+                Column(modifier = Modifier.weight(1f).clickable(
+                    onClickLabel = when {
+                        exerciseCount == 0 -> "Изменить тренировку"
+                        isExpanded -> "Свернуть тренировку"
+                        else -> "Показать упражнения"
+                    }
+                ) { if (exerciseCount == 0) onEditClick() else isExpanded = !isExpanded }) {
                     // Заголовок по содержанию: первые упражнения вместо одинакового «Тренировка»
                     val names = remember(rowsUi) { rowsUi.filter { it.result.exerciseName.isNotBlank() }.map { it.title }.distinct() }
                     Text(
@@ -933,15 +938,26 @@ fun TrainingSessionCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = if (isSkipped && session.skipReason != null) "Причина: ${session.skipReason}"
-                        else timeText +
-                            ", $exerciseCount ${pluralRu(exerciseCount, "упражнение", "упражнения", "упражнений")}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (isSkipped && session.skipReason != null) {
+                        Text("Причина: ${session.skipReason}", style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant)
+                    } else {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClickLabel = "Перенести тренировку", onClick = onMoveDate)
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.DateRange, null, tint = cs.primary, modifier = Modifier.size(16.dp))
+                                Text(timeText, style = MaterialTheme.typography.labelMedium, color = cs.primary)
+                            }
+                            Text("$exerciseCount ${pluralRu(exerciseCount, "упражнение", "упражнения", "упражнений")}",
+                                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        }
+                    }
                 }
                 OverflowMenu(
                     actions = buildList {
@@ -978,82 +994,57 @@ fun TrainingSessionCard(
                     HorizontalDivider(color = cs.outlineVariant)
 
                     if (isExpanded) ExerciseColorLegend(editor = false)
-                    if (isExpanded && exerciseCount > 1) {
-                        TextButton(onClick = { reordering = !reordering }) {
-                            Text(if (reordering) "Готово" else "Изменить порядок")
-                        }
-                    }
-                    exercisesToRender.forEachIndexed { rowIndex, row ->
-                        val exRes = row.result
-                        val exName = row.name
-                        val detailLines = row.detailLines
-                        val fullTitle = row.title
-
-                        val category = exercisesList.firstOrNull { it.id == exRes.exerciseId }?.categoryName
-                        val categoryColor = exerciseCategoryColor(category, cs.primary)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(categoryColor.copy(alpha = 0.13f).compositeOver(cs.surfaceContainerLow))
-                                .border(1.dp, categoryColor.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                                .clickable { onOpenExercise(exRes) }
-                                .padding(12.dp)
-                        ) {
-                            ExerciseNumber(rowIndex + 1, categoryColor)
-                            if (!category.isNullOrBlank()) Text(ExerciseKinds.shortLabels(category), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(
-                                    text = styledTitle(fullTitle, exName),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = cs.onSurface
-                                )
-                                if (detailLines.isNotEmpty()) {
-                                    Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        detailLines.take(3).forEach { line ->
-                                            Text(line, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        if (detailLines.size > 3) {
-                                            Text("Все результаты →", style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
+                    PositionGroup {
+                        exercisesToRender.forEachIndexed { index, row ->
+                            val result = row.result
+                            key(result.id) {
+                                val category = exercisesList.firstOrNull { it.id == result.exerciseId }?.categoryName
+                                val color = exerciseCategoryColor(category, cs.primary)
+                                val shape = RoundedCornerShape(16.dp)
+                                Column(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .positionTarget(index)
+                                        .clip(shape)
+                                        .background(color.copy(alpha = 0.12f).compositeOver(cs.surfaceContainerLow))
+                                        .border(1.dp, color.copy(alpha = 0.45f), shape)
+                                        .clickable(onClickLabel = "Подробности упражнения") { onOpenExercise(result) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        PositionHandle(
+                                            index = index,
+                                            count = exerciseCount,
+                                            color = color,
+                                            label = row.title,
+                                            onMove = { target -> onMoveExercise(result, target - index) }
+                                        )
+                                        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                                            Text(styledTitle(row.title, row.name), style = MaterialTheme.typography.titleSmall)
+                                            if (!category.isNullOrBlank()) {
+                                                Text(ExerciseKinds.shortLabels(category), style = MaterialTheme.typography.labelSmall,
+                                                    color = cs.onSurfaceVariant)
+                                            }
                                         }
                                     }
-                                }
-                                if (!exRes.notes.isNullOrBlank()) {
-                                    NoteLine(text = exRes.notes, maxLines = 2)
-                                }
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            if (reordering && isExpanded && exerciseCount > 1) {
-                                Row {
-                                    IconButton(onClick = { onMoveExercise(exRes, -1) }, enabled = rowIndex > 0) {
-                                        Icon(Icons.Default.KeyboardArrowUp, "Поднять упражнение")
+                                    if (row.detailLines.isNotEmpty()) {
+                                        Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            row.detailLines.take(3).forEach { line ->
+                                                Text(line, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
                                     }
-                                    IconButton(onClick = { onMoveExercise(exRes, 1) }, enabled = rowIndex < rowsUi.lastIndex) {
-                                        Icon(Icons.Default.KeyboardArrowDown, "Опустить упражнение")
-                                    }
+                                    if (!result.notes.isNullOrBlank()) NoteLine(text = result.notes, maxLines = 2)
+                                    ExerciseActions(
+                                        actionLabel = if (row.detailLines.size > 3) "Все результаты" else "Подробнее",
+                                        onAction = { onOpenExercise(result) },
+                                        onEdit = { onEditExercise(result) },
+                                        onRemove = { onDeleteExercise(result) }
+                                    )
                                 }
                             }
-                            IconButton(
-                                onClick = { onEditExercise(exRes) },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Edit,
-                                    contentDescription = "Изменить упражнение",
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                            OverflowMenu(
-                                contentDescription = "Действия с упражнением",
-                                actions = listOf(MenuAction("Удалить", Icons.Default.DeleteOutline,
-                                    destructive = true, onClick = { onDeleteExercise(exRes) }))
-                            )
                         }
-                        }
-
                     }
 
                     if (exerciseCount > 0) {
@@ -1187,7 +1178,8 @@ fun AddTrainingDialog(
     var trainingNotes by remember { mutableStateOf(initialNotes) }
     var draggingExerciseIndex by remember { mutableIntStateOf(-1) }
     var draggingExerciseCenterY by remember { mutableFloatStateOf(0f) }
-    val exerciseCardBounds = remember { mutableStateMapOf<Int, GeoRect>() }
+    // При перестановке индекс меняется, поэтому координаты регистрируются по идентификатору карточки.
+    val exerciseCardBounds = remember { mutableMapOf<Any, Pair<Int, GeoRect>>() }
     val exerciseDragHaptics = LocalHapticFeedback.current
 
     // Deletion & Save Confirmation States
@@ -1298,64 +1290,66 @@ fun AddTrainingDialog(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     ExerciseColorLegend(editor = true)
-                    addedExerciseInputs.forEachIndexed { index, input ->
-                        key(input.variantKey()) {
-                        val currentIndex by rememberUpdatedState(index)
-                        val reorderLatest by rememberUpdatedState<(Int, Int) -> Unit> { from, to ->
-                            val reordered = addedExerciseInputs.toMutableList()
-                            if (from in reordered.indices && to in reordered.indices && from != to) {
-                                val moved = reordered.removeAt(from)
-                                reordered.add(to, moved)
-                                addedExerciseInputs = reordered
-                            }
-                        }
-                        val dragModifier = Modifier.pointerInput(Unit) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    val indexNow = currentIndex
-                                    draggingExerciseIndex = indexNow
-                                    draggingExerciseCenterY = exerciseCardBounds[indexNow]?.center?.y ?: 0f
-                                    exerciseDragHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                },
-                                onDrag = { change, delta ->
-                                    change.consume()
-                                    draggingExerciseCenterY += delta.y
-                                    val from = draggingExerciseIndex
-                                    val to = exerciseCardBounds.entries.firstOrNull { (candidate, bounds) ->
-                                        candidate != from && draggingExerciseCenterY in bounds.top..bounds.bottom
-                                    }?.key
-                                    if (from >= 0 && to != null) {
-                                        reorderLatest(from, to)
-                                        draggingExerciseIndex = to
-                                    }
-                                },
-                                onDragEnd = { draggingExerciseIndex = -1 },
-                                onDragCancel = { draggingExerciseIndex = -1 }
-                            )
-                        }
-                        ExerciseResultEditorCard(
-                            input = input,
-                            number = index + 1,
-                            categoryName = input.category ?: exercisesList.firstOrNull { it.id == input.exerciseId }?.categoryName,
-                            previous = previousByVariant[input.variantKey() to input.unit],
-                            moveUp = if (index > 0) ({ reorderLatest(index, index - 1) }) else null,
-                            moveDown = if (index < addedExerciseInputs.lastIndex) ({ reorderLatest(index, index + 1) }) else null,
-                            allowReorder = allowExerciseReorder && addedExerciseInputs.size > 1,
-                            startCollapsed = keepInitialTime,
-                            dragModifier = dragModifier,
-                            modifier = Modifier
-                                .onGloballyPositioned { exerciseCardBounds[index] = it.boundsInRoot() }
-                                .alpha(if (draggingExerciseIndex == index) 0.55f else 1f),
-                            onUpdate = { updatedInput ->
-                                addedExerciseInputs = addedExerciseInputs.mapIndexed { i, item ->
-                                    if (i == index) updatedInput else item
+                    PositionGroup {
+                        addedExerciseInputs.forEachIndexed { index, input ->
+                            key(input.sourceResultId ?: input.variantKey()) {
+                                val token = remember { Any() }
+                                DisposableEffect(token) {
+                                    onDispose { exerciseCardBounds.remove(token) }
                                 }
-                            },
-                            onRemove = {
-                                itemToDeleteIndex = index
-                            },
-                            onEditExercise = { variantEditIndex = index }
-                        )
+                                val currentIndex by rememberUpdatedState(index)
+                                val reorderLatest by rememberUpdatedState<(Int, Int) -> Unit> { from, to ->
+                                    val reordered = addedExerciseInputs.toMutableList()
+                                    if (from in reordered.indices && to in reordered.indices && from != to) {
+                                        reordered.add(to, reordered.removeAt(from))
+                                        addedExerciseInputs = reordered
+                                    }
+                                }
+                                val dragModifier = Modifier.pointerInput(Unit) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            draggingExerciseIndex = currentIndex
+                                            draggingExerciseCenterY = exerciseCardBounds[token]?.second?.center?.y ?: 0f
+                                            exerciseDragHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        },
+                                        onDrag = { change, delta ->
+                                            change.consume()
+                                            draggingExerciseCenterY += delta.y
+                                            val from = draggingExerciseIndex
+                                            val to = exerciseCardBounds.values.firstOrNull { (candidate, bounds) ->
+                                                candidate != from && bounds.height > 0 && draggingExerciseCenterY in bounds.top..bounds.bottom
+                                            }?.first
+                                            if (from >= 0 && to != null) {
+                                                reorderLatest(from, to)
+                                                draggingExerciseIndex = to
+                                            }
+                                        },
+                                        onDragEnd = { draggingExerciseIndex = -1 },
+                                        onDragCancel = { draggingExerciseIndex = -1 }
+                                    )
+                                }
+                                ExerciseResultEditorCard(
+                                    input = input,
+                                    number = index + 1,
+                                    categoryName = input.category ?: exercisesList.firstOrNull { it.id == input.exerciseId }?.categoryName,
+                                    previous = previousByVariant[input.variantKey() to input.unit],
+                                    exerciseCount = addedExerciseInputs.size,
+                                    onMove = { target -> reorderLatest(currentIndex, target) },
+                                    allowReorder = allowExerciseReorder && addedExerciseInputs.size > 1,
+                                    startCollapsed = keepInitialTime,
+                                    dragModifier = dragModifier,
+                                    modifier = Modifier.positionTarget(index)
+                                        .onGloballyPositioned { exerciseCardBounds[token] = index to it.boundsInRoot() }
+                                        .alpha(if (draggingExerciseIndex == index) 0.55f else 1f),
+                                    onUpdate = { updated ->
+                                        addedExerciseInputs = addedExerciseInputs.mapIndexed { i, item ->
+                                            if (i == currentIndex) updated else item
+                                        }
+                                    },
+                                    onRemove = { itemToDeleteIndex = currentIndex },
+                                    onEditExercise = { variantEditIndex = currentIndex }
+                                )
+                            }
                         }
                     }
                 }
@@ -1748,13 +1742,12 @@ fun ExerciseResultEditorCard(
     number: Int? = null,
     categoryName: String? = null,
     previous: ExerciseResult? = null,
-    moveUp: (() -> Unit)? = null,
-    moveDown: (() -> Unit)? = null,
+    exerciseCount: Int = 1,
+    onMove: (Int) -> Unit = {},
     /** Открыть конструктор: поменять снаряд, шиповки, ногу или название этого упражнения. */
     onEditExercise: () -> Unit = {}
 ) {
     var confirmPreviousPlan by remember { mutableStateOf(false) }
-    var showReorderControls by remember { mutableStateOf(false) }
     var showPerSetDialog by remember { mutableStateOf(false) }
     var showRunUpDialog by remember { mutableStateOf(false) }
     var expanded by remember(input.exerciseId, input.exerciseName) { mutableStateOf(!startCollapsed) }
@@ -1817,6 +1810,8 @@ fun ExerciseResultEditorCard(
     }
 
     val exerciseTitle = input.styledTitle()
+    val hasAttempts = isTriple || input.runUp != null
+    val hasResults = hasAttempts || input.unit != ResultUnit.NONE
 
     val categoryColor = exerciseCategoryColor(categoryName, cs.primary)
     AppCard(modifier = modifier, containerColor = categoryColor.copy(alpha = 0.13f).compositeOver(cs.surfaceContainerLow),
@@ -1826,64 +1821,44 @@ fun ExerciseResultEditorCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Полное название получает всю ширину карточки. Долгое нажатие на него меняет порядок.
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(if (allowReorder) dragModifier else Modifier)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { if (isTriple || input.runUp != null) showRunUpDialog = true else showPerSetDialog = true }
-                        .padding(vertical = 8.dp)
-                        .semantics {
-                            if (allowReorder) {
-                                contentDescription = "${exerciseTitle.text}. Удерживайте и перетащите, чтобы изменить порядок упражнения"
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (number != null) {
+                        if (allowReorder) {
+                            PositionHandle(index = number - 1, count = exerciseCount,
+                                onMove = onMove, color = categoryColor, label = exerciseTitle.text)
+                        } else ExerciseNumber(number, categoryColor)
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f)
+                            .then(if (allowReorder) dragModifier else Modifier)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClickLabel = if (hasResults) "Ввести результаты" else "Показать или скрыть параметры") {
+                                when {
+                                    hasAttempts -> showRunUpDialog = true
+                                    hasResults -> showPerSetDialog = true
+                                    else -> expanded = !expanded
+                                }
                             }
-                        }
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (number != null) ExerciseNumber(number, categoryColor)
-                        Column(Modifier.weight(1f)) {
-                            Text(exerciseTitle, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                            if (!categoryName.isNullOrBlank()) Text(ExerciseKinds.shortLabels(categoryName), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                            .padding(vertical = 8.dp)
+                            .semantics {
+                                if (allowReorder) {
+                                    contentDescription = exerciseTitle.text + ". Для перемещения удерживайте название или нажмите на номер"
+                                }
+                            }
+                    ) {
+                        Text(exerciseTitle, style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                        if (!categoryName.isNullOrBlank()) {
+                            Text(ExerciseKinds.shortLabels(categoryName), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (allowReorder) {
-                        IconButton(onClick = { showReorderControls = !showReorderControls }) {
-                            Icon(Icons.Default.SwapVert, if (showReorderControls) "Скрыть перемещение" else "Переместить упражнение")
-                        }
-                    }
-                    if (allowReorder && showReorderControls) {
-                        IconButton(onClick = { moveUp?.invoke() }, enabled = moveUp != null) { Icon(Icons.Default.KeyboardArrowUp, "Переместить выше") }
-                        IconButton(onClick = { moveDown?.invoke() }, enabled = moveDown != null) { Icon(Icons.Default.KeyboardArrowDown, "Переместить ниже") }
-                    }
-                    IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            imageVector = if (expanded) Icons.Default.UnfoldLess else Icons.Default.UnfoldMore,
-                            contentDescription = if (expanded) "Свернуть параметры упражнения" else "Показать параметры упражнения",
-                            tint = cs.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = onEditExercise) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "Изменить снаряд, шиповки или ногу",
-                            tint = cs.onSurfaceVariant
-                        )
-                    }
-                    if (showRemoveAction) {
-                        OverflowMenu(
-                            contentDescription = "Действия с упражнением",
-                            actions = listOf(MenuAction("Убрать упражнение", Icons.Default.DeleteOutline,
-                                destructive = true, onClick = onRemove))
-                        )
-                    }
-                }
+                ExerciseActions(
+                    actionLabel = if (expanded) "Свернуть" else "Параметры",
+                    onAction = { expanded = !expanded },
+                    expanded = expanded,
+                    onEdit = onEditExercise,
+                    onRemove = if (showRemoveAction) onRemove else null
+                )
             }
 
             if (expanded && previous != null) {
@@ -1934,7 +1909,9 @@ fun ExerciseResultEditorCard(
                     input.runUp != null -> "Разбег: ${input.runUp.size} ${pluralRu(input.runUp.size, "попытка", "попытки", "попыток")}"
                     else -> "Подходы и повторения не указаны"
                 }
-                Text(summary, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Text(summary, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Раскрыть параметры") { expanded = true }
+                        .padding(vertical = 6.dp))
             } else {
             if (isTriple) {
                 val count = maxOf(input.runUp.orEmpty().size, input.setResults.size)
@@ -2611,6 +2588,37 @@ internal fun exerciseCategoryColor(category: String?, fallback: Color): Color {
 }
 
 @Composable
+private fun ExerciseActions(
+    actionLabel: String,
+    onAction: () -> Unit,
+    onEdit: () -> Unit,
+    onRemove: (() -> Unit)?,
+    expanded: Boolean? = null
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            TextButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                Text(actionLabel, modifier = Modifier.weight(1f, fill = false))
+                if (expanded != null) {
+                    Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+        IconButton(onClick = onEdit) {
+            Icon(Icons.Default.Edit, "Изменить упражнение", tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        }
+        if (onRemove != null) {
+            IconButton(onClick = onRemove) {
+                Icon(Icons.Default.DeleteOutline, "Убрать упражнение из тренировки",
+                    tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
 private fun ExerciseNumber(number: Int, color: Color) {
     Surface(shape = CircleShape, color = color.copy(alpha = 0.22f)) {
         Text(number.toString(), modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -2624,7 +2632,7 @@ private fun ExerciseColorLegend(editor: Boolean) {
     var expanded by remember { mutableStateOf(false) }
     val colors = listOf("Беговые", "Техника тройного прыжка", "Силовые", "Прыжковые", "ОФП", "Без стандартного вида")
     TextButton(onClick = { expanded = !expanded }) {
-        Text(if (expanded) "Скрыть легенду" else "Цвета и кнопки упражнений")
+        Text(if (expanded) "Скрыть подсказки" else "Цвета и действия")
     }
     if (expanded) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2635,9 +2643,11 @@ private fun ExerciseColorLegend(editor: Boolean) {
                     Text(name, style = MaterialTheme.typography.bodySmall)
                 }
             }
+            Text("Нажмите номер и выберите новое место или перетащите номер на другую карточку.",
+                style = MaterialTheme.typography.bodySmall)
             Text(if (editor)
-                "Значок раскрытия показывает или скрывает параметры. Двойная стрелка открывает кнопки ↑ и ↓. Можно также удержать название и перетащить карточку."
-            else "Нажмите заголовок тренировки, чтобы раскрыть список. «Изменить порядок» показывает стрелки ↑ и ↓. Номер обновляется после перемещения.",
+                "Нажмите название для ввода результатов или настройки подходов. «Параметры» раскрывают карточку. Для перемещения можно также удержать название и перетащить его."
+            else "Нажмите на карточку для просмотра результатов. Карандаш открывает редактор, корзина убирает упражнение после подтверждения.",
                 style = MaterialTheme.typography.bodySmall)
         }
     }

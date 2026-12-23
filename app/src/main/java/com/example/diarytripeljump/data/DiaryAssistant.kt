@@ -79,7 +79,7 @@ object DiaryAssistant {
         val q = question.trim().take(500)
         if (q.isEmpty()) return AssistantAnswer(help(), AssistantIntent.HELP, 1.0)
         val (intent, conf) = classify(q)
-        if (model == null) return AssistantAnswer("Модель помощника не загрузилась. Анализ подготовки — в разделе «Подготовка к старту».", null, 0.0)
+        if (model == null) return AssistantAnswer("Модель помощника не загрузилась. Анализ подготовки — в разделе «Сравнение периодов».", null, 0.0)
         val text = when (intent) {
             null -> "Не уверен, что понял вопрос. " + help()
             AssistantIntent.FORECAST -> lastPreparation(input)

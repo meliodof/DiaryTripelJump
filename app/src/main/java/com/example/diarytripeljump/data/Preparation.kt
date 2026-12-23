@@ -58,6 +58,27 @@ data class Preparation(
     val foulShare: Double? get() = if (runUpAttempts == 0) null else runUpFouls * 100.0 / runUpAttempts
 }
 
+/** Независимый диапазон календарных дат без обязательной привязки к соревнованию. */
+data class PeriodStats(
+    val from: Long,
+    val to: Long,
+    val trainings: Int,
+    val minutes: Int,
+    val volume: Int,
+    val skipped: Int,
+    val runUpHits: Int,
+    val runUpFouls: Int,
+    val runUpShorts: Int,
+    val metrics: List<PrepMetric>
+) {
+    val days: Int get() = ((to - from) / 86_400_000.0).roundToInt().coerceAtLeast(1)
+    val trainingsPerWeek: Double get() = trainings * 7.0 / days
+    val volumePerWeek: Double get() = volume * 7.0 / days
+    val runUpAttempts: Int get() = runUpHits + runUpFouls + runUpShorts
+    /** Доля заступов среди попыток с отметкой разбега, %; null — отметок нет. */
+    val foulShare: Double? get() = if (runUpAttempts == 0) null else runUpFouls * 100.0 / runUpAttempts
+}
+
 /** Отличие двух подготовок: о чём, на сколько процентов и текст вывода. */
 data class PrepDifference(val title: String, val percent: Double, val text: String, val favoursBetter: Boolean)
 
@@ -109,10 +130,23 @@ object PrepAnalysis {
         val to = untilExclusive ?: startOfDay(start.resultDate)
         val from = fromInclusive ?: (to - weeks * 7 * DAY)
         require(from < to && to <= startOfDay(start.resultDate))
+        val stats = period(from, to, trainings, competitions, series)
+        return with(stats) {
+            Preparation(start, from, to, weeks, trainings = this.trainings, minutes = minutes,
+                volume = volume, skipped = skipped, runUpHits = runUpHits, runUpFouls = runUpFouls,
+                runUpShorts = runUpShorts, metrics = metrics)
+        }
+    }
+
+    fun period(from: Long, to: Long, trainings: List<TrainingWithExercises>,
+        competitions: List<Competition>, series: List<AnalyticsSeries>, now: Long = to - 1): PeriodStats {
+        require(from < to)
         val part = (to - from) / 3
-        val inPeriod = trainings.filter { it.training.date in from until to }
-        val done = inPeriod.filter { it.training.phaseAt(to - 1) == TrainingPhase.DONE }
-        val shots = runUpShots(trainings, competitions).filter { it.date in from until to }
+        val inPeriod = trainings.filter { it.training.date in from until to && it.training.date <= now }
+        val done = inPeriod.filter { it.training.phaseAt(minOf(now, to - 1)) == TrainingPhase.DONE }
+        val shots = runUpShots(done, competitions.filter {
+            it.status != CompetitionStatus.CANCELLED && it.status != CompetitionStatus.SKIPPED
+        }).filter { it.date in from until to && it.date <= now }
         val metrics = series.filter { it.group != SeriesGroup.WELLBEING && it.group != SeriesGroup.START && it.group != SeriesGroup.TRAINING }.mapNotNull { s ->
             val samples = s.samples.filter { it.date in from until to && it.values.isNotEmpty() }
             fun best(list: List<SeriesSample>) = list.flatMap { it.values }.let { v -> if (v.isEmpty()) null else if (s.lowerIsBetter) v.min() else v.max() }
@@ -120,11 +154,11 @@ object PrepAnalysis {
             val last = best(samples.filter { it.date >= to - part }) ?: return@mapNotNull null
             PrepMetric(s.id, s.title, s.unit, s.lowerIsBetter, first, last, best(samples)!!, samples.size)
         }.sortedByDescending { it.sessions }
-        return Preparation(
-            start = start, from = from, to = to, weeks = weeks,
+        return PeriodStats(
+            from = from, to = to,
             trainings = done.size,
             minutes = done.sumOf { it.training.durationMinutes ?: 0 },
-            volume = volume(trainings, from, to),
+            volume = volume(done, from, to),
             skipped = inPeriod.count { countsAsSkip(it) },
             runUpHits = shots.count { it.feet == 0.0 },
             runUpFouls = shots.count { it.feet > 0 },

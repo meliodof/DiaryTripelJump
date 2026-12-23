@@ -5,7 +5,9 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import com.example.diarytripeljump.data.SeriesGroup
 import com.example.diarytripeljump.data.startOfDay
-import com.example.diarytripeljump.ui.components.DateField
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import com.example.diarytripeljump.ui.components.AppDatePickerDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -46,7 +48,25 @@ import androidx.compose.ui.unit.dp
 import com.example.diarytripeljump.data.HelpTopic
 import com.example.diarytripeljump.data.PrepAnalysis
 import com.example.diarytripeljump.data.PrepMetric
-import com.example.diarytripeljump.data.Preparation
+import com.example.diarytripeljump.data.PeriodStats
+import com.example.diarytripeljump.data.ExerciseKinds
+import com.example.diarytripeljump.data.TripleJump
+import com.example.diarytripeljump.data.RecordsEngine
+import com.example.diarytripeljump.data.performanceDates
+import com.example.diarytripeljump.data.datedAttempts
+import com.example.diarytripeljump.data.levelLabel
+import com.example.diarytripeljump.ui.components.PositionHandle
+import com.example.diarytripeljump.ui.components.PositionGroup
+import com.example.diarytripeljump.ui.components.positionTarget
+import com.example.diarytripeljump.ui.components.SegmentedControl
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import com.example.diarytripeljump.data.StartWithResult
 import com.example.diarytripeljump.data.preparationValue
 import com.example.diarytripeljump.data.formatNumber
@@ -68,34 +88,60 @@ private fun shiftDay(date: Long, days: Int): Long = java.util.Calendar.getInstan
     add(java.util.Calendar.DAY_OF_MONTH, days)
 }.timeInMillis
 
+private data class ComparisonWindow(val id: Long, val limit: Long)
+
 @Composable
 fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val trainings by viewModel.allTrainingsWithExercises.collectAsState()
     val competitions by viewModel.allCompetitions.collectAsState()
     val series by viewModel.analyticsSeries.collectAsState()
-    val now = remember { System.currentTimeMillis() }
-    val starts = remember(competitions) { PrepAnalysis.starts(competitions, now) }
+    val now = remember(trainings, competitions) { System.currentTimeMillis() }
+    val starts = remember(competitions, now) { PrepAnalysis.starts(competitions, now) }
     var ids by rememberSaveable { mutableStateOf(listOf<Long>()) }
-    var metricIds by rememberSaveable { mutableStateOf<List<String>?>(null) }
+    val metricIds by viewModel.comparisonMetrics.collectAsState()
+    var showHints by rememberSaveable { mutableStateOf(false) }
+    var showLoad by rememberSaveable { mutableStateOf(false) }
     var beginnings by rememberSaveable { mutableStateOf(hashMapOf<Long, Long>()) }
     var endings by rememberSaveable { mutableStateOf(hashMapOf<Long, Long>()) }
-    var showToday by rememberSaveable { mutableStateOf(true) }
+    var byStart by rememberSaveable { mutableStateOf(false) }
+    val exercises by viewModel.allExercises.collectAsState()
+    val groups = remember(exercises) {
+        exercises.groupBy { e ->
+            "rec:" + RecordsEngine.exerciseRecordKey(e.name.trim(), e.isSingleLeg, e.legSide, e.defaultUnit, e.inSpikes,
+                RecordsEngine.recordInventory(e.inventoryName, e.inventoryUnit, e.inventoryValue, e.defaultUnit))
+        }.mapValues { (_, variants) -> variants.flatMap { ExerciseKinds.split(ExerciseKinds.display(it)) }.distinct() }
+    }
     var choosing by remember { mutableStateOf(false) }
     var choosingMetrics by remember { mutableStateOf(false) }
-    val selected = starts.filter { it.competition.id in ids }.ifEmpty { starts.take(1) }
+    val selected = remember(starts, ids) {
+        val byId = starts.associateBy { it.competition.id }
+        ids.mapNotNull { byId[it] }.ifEmpty { starts.take(2) }
+    }
+    var reverseDates by rememberSaveable { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val available = remember(series) {
         series.filter { it.group == SeriesGroup.EXERCISE || it.group == SeriesGroup.RUN_UP || it.group == SeriesGroup.BODY }
             .sortedBy { it.title }
     }
-    val metrics = available.filter { metricIds?.contains(it.id) ?: true }
-    val reports = remember(selected, beginnings, endings, trainings, competitions, metrics) {
-        selected.map { start ->
-            val id = start.competition.id
-            val limit = startOfDay(start.resultDate)
-            val end = endings[id]?.takeIf { it <= limit } ?: limit
-            val begin = beginnings[id]?.takeIf { it < end } ?: shiftDay(end, -7 * PrepAnalysis.DEFAULT_WEEKS)
-            PrepAnalysis.build(start, PrepAnalysis.DEFAULT_WEEKS, trainings, competitions, metrics, begin, end)
+    val metrics = remember(available, metricIds) {
+        val byId = available.associateBy { it.id }
+        metricIds?.mapNotNull { byId[it] } ?: available
+    }
+    val tomorrow = shiftDay(now, 1)
+    val windows = if (byStart) selected.map { event ->
+        val limit = minOf(startOfDay(event.resultDate), event.competition.performanceDates().first())
+        ComparisonWindow(event.competition.id, limit)
+    } else listOf(ComparisonWindow(-1L, tomorrow), ComparisonWindow(-2L, tomorrow))
+        .let { if (reverseDates) it.reversed() else it }
+    val reports = remember(windows, beginnings, endings, trainings, competitions, metrics, now) {
+        windows.map { window ->
+            val defaultEnd = if (window.id == -1L) shiftDay(tomorrow, -30) else window.limit
+            val end = endings[window.id]?.takeIf { it <= window.limit } ?: defaultEnd
+            val begin = beginnings[window.id]?.takeIf { it < end }
+                ?: shiftDay(end, if (byStart) -7 * PrepAnalysis.DEFAULT_WEEKS else -30)
+            PrepAnalysis.period(begin, end, trainings, competitions, metrics, now)
         }
     }
     val shownMetrics = remember(metrics, reports, metricIds) {
@@ -103,80 +149,201 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
             reports.any { report -> metric.samples.any { it.date in report.from until report.to && it.values.isNotEmpty() } }
         }
     }
+    val order = metricIds ?: shownMetrics.map { it.id }
+    fun moveWindow(index: Int, target: Int) {
+        if (byStart) {
+            val updated = selected.map { it.competition.id }.toMutableList()
+            updated.add(target, updated.removeAt(index))
+            ids = updated
+        } else reverseDates = !reverseDates
+    }
     if (choosing) SelectionDialog("Соревнования", starts, selected, ::startLabel,
-        { choosing = false }) { list -> ids = list.map { it.competition.id }; showToday = false; choosing = false }
-    if (choosingMetrics) SelectionDialog("Упражнения и показатели", available, metrics,
-        { it.title + " · " + it.unit }, { choosingMetrics = false }) { list ->
-        metricIds = list.map { it.id }
+        { choosing = false }) { list -> ids = list.map { it.competition.id }; choosing = false }
+    if (choosingMetrics) SelectionDialog("Показатели", available, shownMetrics,
+        { it.title + " · " + it.unit }, { choosingMetrics = false }, groups = { metric ->
+            if (metric.group != SeriesGroup.EXERCISE) listOf(metric.group.label)
+            else {
+                val kinds = groups[metric.id].orEmpty().ifEmpty { ExerciseKinds.suggest(metric.title) }
+                kinds.flatMap { kind ->
+                    if (kind == TripleJump.CATEGORY) listOf(ExerciseKinds.TECH, ExerciseKinds.JUMP) else listOf(kind)
+                }.ifEmpty { listOf(ExerciseKinds.OTHER) }.map { ExerciseKinds.shortLabels(it) }.distinct()
+            }
+        }) { list ->
+        viewModel.selectComparisonMetrics(list.map { it.id })
         choosingMetrics = false
     }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад") }
-            Text("Подготовка к старту", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text("Сравнение периодов", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             HelpIconButton(onClick = rememberHelp(HelpTopic.F_PREPARATION), id = "prep.help")
         }
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (reports.isEmpty()) {
-                item { JumpReviewCard(viewModel, null) }
-                item { Text("Добавьте результат соревнования, чтобы сравнить подготовку к стартам.", color = cs.onSurfaceVariant) }
-                return@LazyColumn
-            }
-            item {
-                Column {
-                    OutlinedButton(onClick = { choosing = true }, modifier = Modifier.fillMaxWidth().coachTarget("prep.start")) {
-                        Text("Выбрать старты · " + selected.size)
-                    }
-                    TextButton(onClick = { showToday = !showToday }) {
-                        Text(if (showToday) "Показать подсказки к выбранным стартам" else "Показать подсказку на сегодня")
-                    }
+        PositionGroup {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item(key = "mode") {
+                    SegmentedControl(listOf("По датам", "Старты"), if (byStart) 1 else 0,
+                        { byStart = it == 1 }, Modifier.coachTarget("prep.mode"))
                 }
-            }
-            if (showToday) item(key = "today") { JumpReviewCard(viewModel, null) }
-            item {
-                Column {
-                    Text("Сравнение по датам", style = MaterialTheme.typography.titleMedium)
-                    OutlinedButton(onClick = { choosingMetrics = true }, enabled = available.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth().coachTarget("prep.metrics")) {
-                        Text(if (metricIds == null) "Упражнения и показатели · все" else "Выбрано показателей · " + metrics.size)
+                if (byStart) {
+                    if (starts.isEmpty()) {
+                        item { Text("Добавьте результат тройного прыжка в соревнованиях.") }
+                        return@LazyColumn
                     }
-                    Text("Обе даты входят в сравнение. Подсказка всегда учитывает 30 дней. Объём включает повторения, подходы на время и попытки разбега.",
-                        style = MaterialTheme.typography.bodySmall)
+                    item {
+                        OutlinedButton(onClick = { choosing = true }, modifier = Modifier.fillMaxWidth().coachTarget("prep.start")) {
+                            Text("Выбрать соревнования · " + selected.size)
+                        }
+                    }
+                    item { CompetitionComparison(selected, now, ::moveWindow) }
                 }
-            }
-            items(reports, key = { it.start.competition.id }) { report ->
-                val id = report.start.competition.id
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!showToday) JumpReviewCard(viewModel, report.start)
-                    SummaryCard(report, report == reports.first(),
-                        { beginnings = HashMap(beginnings).apply { put(id, it) } },
-                        { endings = HashMap(endings).apply { put(id, shiftDay(it, 1)) } })
-                }
-            }
-            item {
-                Text(if (shownMetrics.isEmpty()) "Нет показателей для выбранных стартов. Проверьте выбор упражнений."
-                    else "Лучшие результаты за период. Стрелка показывает изменение от первой трети периода к последней.",
-                    style = MaterialTheme.typography.bodyMedium)
-            }
-            items(shownMetrics, key = { it.id }) { metric ->
-                AppCard {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(metric.title, style = MaterialTheme.typography.titleMedium)
-                        reports.forEachIndexed { index, report ->
-                            if (index > 0) HorizontalDivider()
-                            Text(report.start.competition.name + " · " + day(report.start.resultDate),
-                                style = MaterialTheme.typography.bodySmall)
-                            val best = remember(metric, report.from, report.to) {
-                                PrepAnalysis.bestInPeriod(metric, report.from, report.to)
+                item(key = "ranges") {
+                    AppCard(modifier = Modifier.coachTarget("prep.weeks")) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                            if (byStart) Text("Даты подготовки", style = MaterialTheme.typography.titleSmall)
+                            PositionGroup {
+                                windows.forEachIndexed { index, window ->
+                                    if (index > 0) HorizontalDivider()
+                                    DateRangeRow(reports[index], window, index, windows.size, { moveWindow(index, it) },
+                                        { beginnings = HashMap(beginnings).apply { put(window.id, it) } },
+                                        { endings = HashMap(endings).apply { put(window.id, shiftDay(it, 1)) } })
+                                }
                             }
-                            Text(best?.let { preparationValue(it, metric.unit) + " " + metric.unit } ?: "Нет данных",
-                                style = MaterialTheme.typography.titleMedium)
-                            report.metrics.find { it.id == metric.id }?.let { MetricRow(it) }
+                            Disclosure("Нагрузка", showLoad) { showLoad = !showLoad }
+                            if (showLoad) reports.forEachIndexed { index, report ->
+                                Text("Период " + (index + 1), style = MaterialTheme.typography.titleSmall)
+                                LoadDetails(report)
+                            }
+                        }
+                    }
+                }
+                if (byStart) {
+                    item { Disclosure("Подсказки к стартам", showHints) { showHints = !showHints } }
+                    if (showHints) items(selected, key = { "hint-" + it.competition.id }) { JumpReviewCard(viewModel, it) }
+                }
+                item(key = "picker") {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Упражнения", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        OutlinedButton(onClick = { choosingMetrics = true }, enabled = available.isNotEmpty(),
+                            modifier = Modifier.coachTarget("prep.metrics")) {
+                            Icon(Icons.Default.Add, contentDescription = null)
+                            Text("Выбрать")
+                        }
+                    }
+                }
+                if (shownMetrics.isEmpty()) {
+                    item { Text(if (available.isEmpty()) "Пока нет результатов упражнений."
+                        else "Нажмите «Выбрать», чтобы добавить показатели.", color = cs.onSurfaceVariant) }
+                }
+                itemsIndexed(shownMetrics, key = { _, metric -> metric.id }) { index, metric ->
+                    var expanded by rememberSaveable { mutableStateOf(false) }
+                    val values = remember(metric, reports) {
+                        reports.map { PrepAnalysis.bestInPeriod(metric, it.from, it.to) }
+                    }
+                    val category = groups[metric.id]?.firstOrNull() ?: ExerciseKinds.suggest(metric.title).firstOrNull()
+                    val accent = exerciseCategoryColor(category, cs.primary)
+                    AppCard(modifier = Modifier.positionTarget(index).animateItem(),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.38f)),
+                        containerColor = accent.copy(alpha = 0.065f).compositeOver(cs.surface),
+                        onClick = { expanded = !expanded }) {
+                        Column(Modifier.fillMaxWidth().padding(start = 8.dp, top = 8.dp, bottom = 12.dp, end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                PositionHandle(index, shownMetrics.size, onMove = { target ->
+                                    val updated = order.toMutableList()
+                                    val destination = updated.indexOf(shownMetrics[target].id)
+                                    if (destination >= 0 && updated.remove(metric.id)) {
+                                        updated.add(destination, metric.id)
+                                        viewModel.selectComparisonMetrics(updated)
+                                        if (listState.layoutInfo.visibleItemsInfo.none { it.key == shownMetrics[target].id }) {
+                                            val first = listState.layoutInfo.visibleItemsInfo.find { it.key == metric.id }
+                                            if (first != null) scope.launch { listState.scrollToItem(first.index - index + target) }
+                                        }
+                                    }
+                                }, color = accent, label = "Показатель")
+                                Text(metric.title, Modifier.weight(1f).padding(horizontal = 6.dp), style = MaterialTheme.typography.titleMedium)
+                                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    if (expanded) "Свернуть" else "Динамика")
+                            }
+                            values.chunked(2).forEachIndexed { pair, results ->
+                                Row(Modifier.fillMaxWidth().padding(start = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    results.forEachIndexed { column, value ->
+                                        val period = pair * 2 + column
+                                        Surface(modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium,
+                                            color = cs.surfaceContainerLow) {
+                                            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                                Text("Период " + (period + 1), style = MaterialTheme.typography.labelMedium,
+                                                    color = cs.onSurfaceVariant)
+                                                Text(value?.let { preparationValue(it, metric.unit) + " " + metric.unit } ?: "—",
+                                                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (expanded) {
+                                HorizontalDivider()
+                                Text("Первая и последняя треть периода", style = MaterialTheme.typography.labelMedium)
+                                reports.forEachIndexed { index, report ->
+                                    Text("Период " + (index + 1) + " · " + shortDate(report.from) + " — " +
+                                        shortDate(shiftDay(report.to, -1)), style = MaterialTheme.typography.bodySmall)
+                                    report.metrics.find { it.id == metric.id }?.let { MetricRow(it) }
+                                        ?: Text("Недостаточно данных", style = MaterialTheme.typography.bodySmall)
+                                }
+                                TextButton(onClick = { viewModel.selectComparisonMetrics(order.filterNot { it == metric.id }) }) {
+                                    Icon(Icons.Default.Close, contentDescription = null)
+                                    Text("Убрать из сравнения")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompetitionComparison(selected: List<StartWithResult>, now: Long, move: (Int, Int) -> Unit) {
+    if (selected.isEmpty()) return
+    val best = selected.maxOf { it.result }
+    AppCard {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PositionGroup {
+                selected.forEachIndexed { index, event ->
+                    if (index > 0) HorizontalDivider()
+                    androidx.compose.runtime.key(event.competition.id) {
+                        Column(Modifier.fillMaxWidth().positionTarget(index)) {
+                            val competition = event.competition
+                            var details by rememberSaveable(competition.id) { mutableStateOf(false) }
+                            val gap = best - event.result
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                PositionHandle(index, selected.size, { move(index, it) }, label = "Соревнование")
+                                Disclosure(competition.name, details) { details = !details }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(shortDate(event.resultDate), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                Text(preparationValue(event.result, "м") + " м", style = MaterialTheme.typography.titleMedium)
+                                if (gap > 0) Text("  −" + preparationValue(gap, "м") + " м",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (details) {
+                                val attempts = competition.datedAttempts(startOfDay(now))
+                                competition.levelLabel()?.let { Fact("Уровень", it) }
+                                competition.placement?.takeIf { it.isNotBlank() }?.let { Fact("Место", it) }
+                                if (competition.hasQualification || attempts.any { it.qualification }) {
+                                    fun stage(qualifying: Boolean) = attempts.filter { it.qualification == qualifying }
+                                        .maxOfOrNull { it.value }?.let { preparationValue(it, "м") + " м" } ?: "—"
+                                    Fact("Квалификация", stage(true))
+                                    Fact("Финал", stage(false))
+                                }
+                                Fact("Зачётных попыток", attempts.size.toString())
+                            }
                         }
                     }
                 }
@@ -187,68 +354,104 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
 
 @Composable
 private fun <T> SelectionDialog(title: String, options: List<T>, selected: List<T>, label: (T) -> String,
-    dismiss: () -> Unit, applySelection: (List<T>) -> Unit) {
-    var draft by remember(options) { mutableStateOf(selected) }
+    dismiss: () -> Unit, groups: (T) -> List<String> = { listOf("") }, applySelection: (List<T>) -> Unit) {
+    var draft by remember(options) { mutableStateOf(selected.toSet()) }
     var query by remember { mutableStateOf("") }
+    var opened by remember { mutableStateOf<String?>(null) }
+    val sections = remember(options, query, groups) {
+        options.flatMap { option -> groups(option).map { it to option } }
+            .filter { (group, option) -> group.contains(query.trim(), true) || label(option).contains(query.trim(), true) }
+            .groupBy({ it.first }, { it.second }).toSortedMap()
+    }
+    val visible = sections.values.flatten().toSet()
+    fun toggle(items: Collection<T>) {
+        draft = if (draft.containsAll(items)) draft.subtract(items.toSet()) else draft.union(items)
+    }
     AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = {
         Column {
             OutlinedTextField(query, { query = it }, label = { Text("Поиск") }, singleLine = true)
-            TextButton(onClick = { draft = if (draft.size == options.size) emptyList() else options }) {
-                Text(if (draft.size == options.size) "Снять все отметки" else "Выбрать все")
+            TextButton(onClick = { toggle(visible) }, enabled = visible.isNotEmpty()) {
+                Text(when {
+                    visible.isEmpty() -> "Ничего не найдено"
+                    draft.containsAll(visible) -> if (query.isBlank()) "Снять все отметки" else "Снять найденные"
+                    query.isBlank() -> "Выбрать все"
+                    else -> "Выбрать найденные"
+                })
             }
-            LazyColumn(Modifier.heightIn(max = 330.dp)) {
-                items(options.filter { label(it).contains(query.trim(), ignoreCase = true) }) { option ->
-                    val checked = option in draft
-                    Row(Modifier.fillMaxWidth().toggleable(checked, role = androidx.compose.ui.semantics.Role.Checkbox) {
-                        draft = if (it) draft + option else draft.filterNot { entry -> entry == option }
-                    }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked, onCheckedChange = null)
-                        Text(label(option), Modifier.padding(start = 10.dp))
+            LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                sections.forEach { (group, members) ->
+                    val open = group.isEmpty() || query.isNotBlank() || opened == group
+                    if (group.isNotEmpty()) item {
+                        HorizontalDivider()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = draft.containsAll(members), onCheckedChange = { toggle(members) })
+                            val title = group + " · " + members.count { it in draft } + "/" + members.size
+                            if (query.isBlank()) Disclosure(title, open) { opened = if (open) null else group }
+                            else Text(title, style = MaterialTheme.typography.titleSmall)
+                        }
+                    }
+                    if (open) items(members) { option ->
+                        val checked = option in draft
+                        Row(Modifier.fillMaxWidth().toggleable(checked, role = androidx.compose.ui.semantics.Role.Checkbox) {
+                            toggle(listOf(option))
+                        }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked, onCheckedChange = null)
+                            Text(label(option), Modifier.padding(start = 10.dp))
+                        }
                     }
                 }
             }
         }
     }, confirmButton = {
-        TextButton(onClick = { applySelection(draft) }, enabled = draft.isNotEmpty()) { Text("Применить · " + draft.size) }
+        TextButton(onClick = { applySelection(draft.toList()) }, enabled = draft.isNotEmpty()) { Text("Применить · " + draft.size) }
     }, dismissButton = { TextButton(onClick = dismiss) { Text("Отмена") } })
 }
 
-/** Старт и нагрузка в подготовке к нему. */
+private fun shortDate(date: Long) = SimpleDateFormat("dd.MM.yy", Locale("ru")).format(Date(date))
+
 @Composable
-private fun SummaryCard(p: Preparation, first: Boolean, from: (Long) -> Unit, through: (Long) -> Unit) {
-    var picking by remember { mutableStateOf<Boolean?>(null) }
+private fun Disclosure(label: String, open: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, if (open) "Свернуть" else "Раскрыть")
+    }
+}
+
+@Composable
+private fun DateRangeRow(p: PeriodStats, window: ComparisonWindow, index: Int, count: Int, move: (Int) -> Unit, from: (Long) -> Unit, through: (Long) -> Unit) {
+    var picking by remember(window.id) { mutableStateOf<Boolean?>(null) }
     val last = shiftDay(p.to, -1)
     picking?.let { isFrom ->
         AppDatePickerDialog(if (isFrom) p.from else last, { picking = null },
             minMillis = if (isFrom) null else p.from,
-            maxMillis = if (isFrom) last else shiftDay(p.start.resultDate, -1)) {
+            maxMillis = if (isFrom) last else shiftDay(window.limit, -1)) {
             picking = null
             if (isFrom) from(startOfDay(it)) else through(startOfDay(it))
         }
     }
-    val cs = MaterialTheme.colorScheme
-    AppCard(modifier = if (first) Modifier.coachTarget("prep.summary") else Modifier) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(p.start.competition.name, style = MaterialTheme.typography.titleMedium)
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${preparationValue(p.start.result, "м")} м", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                Text(day(p.start.resultDate), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
-            }
-            HorizontalDivider(color = cs.outlineVariant)
-            Row(modifier = if (first) Modifier.coachTarget("prep.weeks") else Modifier,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DateField("От", p.from, { picking = true }, Modifier.weight(1f))
-                DateField("До включительно", last, { picking = false }, Modifier.weight(1f))
-            }
-            Fact("Дней", p.days.toString())
-            Fact("Тренировок", "${p.trainings} (${formatNumber((p.trainingsPerWeek * 10).roundToInt() / 10.0)} в неделю)")
-            if (p.minutes > 0) Fact("Время", formatTrainingDuration(p.minutes))
-            Fact("Объём", "${p.volume} ед. (${p.volumePerWeek.roundToInt()} в неделю)")
-            if (p.skipped > 0) Fact("Пропусков", "${p.skipped}")
-            if (p.runUpAttempts > 0) Fact("Разбег", "попал ${p.runUpHits} · заступ ${p.runUpFouls} · недоступ ${p.runUpShorts}")
+    Row(Modifier.fillMaxWidth().positionTarget(index), verticalAlignment = Alignment.CenterVertically) {
+        PositionHandle(index, count, move, label = "Период")
+        TextButton(onClick = { picking = true }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) {
+            Text(shortDate(p.from))
+        }
+        Text("—")
+        TextButton(onClick = { picking = false }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) {
+            Text(shortDate(last))
         }
     }
 }
+
+@Composable
+private fun LoadDetails(p: PeriodStats) {
+    Fact("Дней", p.days.toString())
+    Fact("Тренировок", "${p.trainings} (${formatNumber((p.trainingsPerWeek * 10).roundToInt() / 10.0)} в неделю)")
+    if (p.minutes > 0) Fact("Время", formatTrainingDuration(p.minutes))
+    Fact("Объём", "${p.volume} ед. (${p.volumePerWeek.roundToInt()} в неделю)")
+    if (p.skipped > 0) Fact("Пропусков", "${p.skipped}")
+    if (p.runUpAttempts > 0) Fact("Разбег", "попал ${p.runUpHits} · заступ ${p.runUpFouls} · недоступ ${p.runUpShorts}")
+}
+
 
 @Composable
 private fun Fact(label: String, value: String) {

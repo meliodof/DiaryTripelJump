@@ -573,7 +573,9 @@ fun RecordCard(
                     )
                 }
                 if (goalProgress != null) {
-                    GoalProgressBlock(goalProgress, modifier = Modifier.padding(top = 2.dp, end = 8.dp))
+                    GoalProgressBlock(goalProgress, modifier = Modifier
+                        .then(if (onSetGoal != null) Modifier.clickable(onClickLabel = "Изменить цель", onClick = onSetGoal) else Modifier)
+                        .padding(top = 2.dp, end = 8.dp))
                 }
             }
 
@@ -584,10 +586,16 @@ fun RecordCard(
                     color = cs.onSurface,
                     maxLines = 1,
                     modifier = Modifier
-                        .padding(top = 2.dp, end = 12.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable(onClickLabel = "Редактировать рекорд", onClick = onEdit)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
-                // Одно меню действий вместо карандаша + «⋮»: карточка чище, редактирование — первым пунктом меню
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onSetGoal != null) IconButton(onClick = onSetGoal) {
+                        Icon(Icons.Default.Flag, contentDescription = if (goalProgress == null) "Поставить цель" else "Изменить цель",
+                            tint = if (goalProgress == null) cs.onSurfaceVariant else cs.primary)
+                    }
                     OverflowMenu(
                         actions = buildList {
                             add(MenuAction("Редактировать", Icons.Default.Edit, onClick = onEdit))

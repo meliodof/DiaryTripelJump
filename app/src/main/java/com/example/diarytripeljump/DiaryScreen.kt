@@ -1,5 +1,8 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.ui.components.PositionGroup
+import com.example.diarytripeljump.ui.components.PositionHandle
+import com.example.diarytripeljump.ui.components.positionTarget
 import com.example.diarytripeljump.ui.components.LocalOpenSettings
 import com.example.diarytripeljump.ui.components.LocalConfirm
 import com.example.diarytripeljump.ui.components.coachTarget
@@ -124,6 +127,12 @@ fun DiaryScreen(
     val goals by viewModel.goals.collectAsState()
     val inventoryItems by viewModel.inventoryItems.collectAsState()
     val hiddenBlocks by viewModel.hiddenHomeBlocks.collectAsState()
+    val preferenceOrder by viewModel.homeOrder.collectAsState()
+    val blockLabels = remember { linkedMapOf(
+        "jump" to "Тройной прыжок", "start" to "Ближайший старт", "week" to "Неделя",
+        "season" to "Сезон", "history" to "Прошедшие старты", "favorites" to "Избранное"
+    ) }
+    val blockOrder = (preferenceOrder.filter { it in blockLabels } + blockLabels.keys).distinct()
     var customize by remember { mutableStateOf(false) }
     var showFavoritesPicker by remember { mutableStateOf(false) }
     var detailKey by remember { mutableStateOf<String?>(null) }
@@ -216,101 +225,24 @@ fun DiaryScreen(
                     }
                 }
                 if (customize) {
-                    listOf("jump" to "Тройной прыжок", "start" to "Ближайший старт",
-                        "week" to "Неделя", "season" to "Сезон", "history" to "Прошедшие старты",
-                        "favorites" to "Избранное").forEach { (key, label) ->
-                        Row(Modifier.fillMaxWidth().clickable { viewModel.toggleHomeBlock(key) },
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = key !in hiddenBlocks, onCheckedChange = null)
-                            Text(label, Modifier.padding(12.dp))
-                        }
-                    }
-                }
-            }
-
-            if ("jump" !in hiddenBlocks && (competitionPoints.isNotEmpty() || jumpSplit.second != null)) {
-                item {
-                    MainJumpCard(
-                        competitionPoints = competitionPoints,
-                        training = jumpSplit.second,
-                        onCompetition = { jumpSplit.first?.let { detailKey = it.key } ?: onNavigate(Routes.COMPETITIONS) },
-                        onTraining = { jumpSplit.second?.let { detailKey = it.key } },
-                        modifier = Modifier.coachTarget("home.jump")
-                    )
-                }
-            }
-
-
-            if ("start" !in hiddenBlocks) item {
-                val next = competitions
-                    .filter { it.phase(todayStart) != CompetitionPhase.PAST }
-                    .mapNotNull { competition ->
-                        competition.performanceDates().firstOrNull { it >= todayStart }?.let { competition to it }
-                    }
-                    .minByOrNull { it.second }
-                if (next != null) {
-                    NextCompetitionHero(competition = next.first, performanceDate = next.second, onClick = { onNavigate(Routes.COMPETITIONS) })
-                } else {
-                    EmptyState(
-                        icon = Icons.Default.EventAvailable,
-                        title = "Ближайших стартов нет",
-                        message = "Добавьте соревнование — здесь появится обратный отсчёт до старта.",
-                        actionLabel = "Добавить старт",
-                        onAction = { onNavigate(Routes.COMPETITIONS) }
-                    )
-                }
-            }
-
-            if ("week" !in hiddenBlocks) item {
-                Box(modifier = Modifier.coachTarget("home.week")) {
-                    WeekOverviewCard(
-                        trainings = trainings,
-                        competitions = competitions,
-                        onClick = { onNavigate(Routes.TRAININGS) }
-                    )
-                }
-            }
-
-            if ("season" !in hiddenBlocks) item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeader(
-                        title = "Сезон ${uiState.seasonStats?.year ?: Calendar.getInstance()[Calendar.YEAR]}",
-                        actionLabel = "Рекорды",
-                        onAction = { onNavigate(Routes.RECORDS) }
-                    )
-                    SeasonStatsRow(
-                        stats = uiState.seasonStats,
-                        onTrainingsClick = { onNavigate(Routes.TRAININGS) },
-                        onCompetitionsClick = { onNavigate(Routes.COMPETITIONS) },
-                        onRecordsClick = { onNavigate(Routes.RECORDS) }
-                    )
-                }
-            }
-
-            if ("history" !in hiddenBlocks) item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeader(
-                        title = "Результаты в тройном прыжке",
-                        subtitle = "Прошедшие старты",
-                        actionLabel = "Старты",
-                        onAction = { onNavigate(Routes.COMPETITIONS) }
-                    )
-                    if (startResults.isEmpty()) {
-                        EmptyState(
-                            icon = Icons.Default.EmojiEvents,
-                            title = "Пока нет результатов стартов",
-                            message = "Добавьте попытки в завершённый старт — результат появится здесь."
-                        )
-                    } else {
-                        AppCard {
-                            val rows = startResults.take(5)
-                            rows.forEachIndexed { index, row ->
-                                StartResultRow(row = row, onClick = { onNavigate(Routes.COMPETITIONS) })
-                                if (index < rows.lastIndex) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(start = 68.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant
-                                    )
+                    AppCard {
+                        PositionGroup {
+                            blockOrder.forEachIndexed { index, block ->
+                                androidx.compose.runtime.key(block) {
+                                    Row(Modifier.fillMaxWidth().positionTarget(index).padding(horizontal = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        PositionHandle(index, blockOrder.size, onMove = { target ->
+                                            val reordered = blockOrder.toMutableList()
+                                            reordered.add(target, reordered.removeAt(index))
+                                            viewModel.setHomeOrder(reordered)
+                                        }, label = "Блок главной страницы")
+                                        Row(Modifier.weight(1f).clickable { viewModel.toggleHomeBlock(block) },
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            Text(blockLabels.getValue(block), Modifier.weight(1f).padding(8.dp))
+                                            Checkbox(checked = block !in hiddenBlocks,
+                                                onCheckedChange = { viewModel.toggleHomeBlock(block) })
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -318,37 +250,129 @@ fun DiaryScreen(
                 }
             }
 
-            if ("favorites" !in hiddenBlocks) item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeader(
-                        title = "Мои упражнения",
-                        subtitle = "Избранные упражнения из каталога",
-                        actionLabel = "Выбрать",
-                        onAction = { showFavoritesPicker = true }
-                    )
-                    if (favorites.isEmpty()) {
+            blockOrder.filterNot { it in hiddenBlocks }.forEach { block ->
+                if (block == "jump" && (competitionPoints.isNotEmpty() || jumpSplit.second != null)) {
+                    item(key = block) {
+                        MainJumpCard(
+                            competitionPoints = competitionPoints,
+                            training = jumpSplit.second,
+                            onCompetition = { jumpSplit.first?.let { detailKey = it.key } ?: onNavigate(Routes.COMPETITIONS) },
+                            onTraining = { jumpSplit.second?.let { detailKey = it.key } },
+                            modifier = Modifier.coachTarget("home.jump")
+                        )
+                    }
+                }
+
+
+                if (block == "start") item(key = block) {
+                    val next = competitions
+                        .filter { it.phase(todayStart) != CompetitionPhase.PAST }
+                        .mapNotNull { competition ->
+                            competition.performanceDates().firstOrNull { it >= todayStart }?.let { competition to it }
+                        }
+                        .minByOrNull { it.second }
+                    if (next != null) {
+                        NextCompetitionHero(competition = next.first, performanceDate = next.second, onClick = { onNavigate(Routes.COMPETITIONS) })
+                    } else {
                         EmptyState(
-                            icon = Icons.Default.FitnessCenter,
-                            title = "Упражнения не выбраны",
-                            message = "Выберите упражнения, за результатами которых хотите следить, — они появятся здесь.",
-                            actionLabel = "Выбрать упражнения",
+                            icon = Icons.Default.EventAvailable,
+                            title = "Ближайших стартов нет",
+                            message = "Добавьте соревнование — здесь появится обратный отсчёт до старта.",
+                            actionLabel = "Добавить старт",
+                            onAction = { onNavigate(Routes.COMPETITIONS) }
+                        )
+                    }
+                }
+
+                if (block == "week") item(key = block) {
+                    Box(modifier = Modifier.coachTarget("home.week")) {
+                        WeekOverviewCard(
+                            trainings = trainings,
+                            competitions = competitions,
+                            onClick = { onNavigate(Routes.TRAININGS) }
+                        )
+                    }
+                }
+
+                if (block == "season") item(key = block) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionHeader(
+                            title = "Сезон ${uiState.seasonStats?.year ?: Calendar.getInstance()[Calendar.YEAR]}",
+                            actionLabel = "Рекорды",
+                            onAction = { onNavigate(Routes.RECORDS) }
+                        )
+                        SeasonStatsRow(
+                            stats = uiState.seasonStats,
+                            onTrainingsClick = { onNavigate(Routes.TRAININGS) },
+                            onCompetitionsClick = { onNavigate(Routes.COMPETITIONS) },
+                            onRecordsClick = { onNavigate(Routes.RECORDS) }
+                        )
+                    }
+                }
+
+                if (block == "history") item(key = block) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionHeader(
+                            title = "Результаты в тройном прыжке",
+                            subtitle = "Прошедшие старты",
+                            actionLabel = "Старты",
+                            onAction = { onNavigate(Routes.COMPETITIONS) }
+                        )
+                        if (startResults.isEmpty()) {
+                            EmptyState(
+                                icon = Icons.Default.EmojiEvents,
+                                title = "Пока нет результатов стартов",
+                                message = "Добавьте попытки в завершённый старт — результат появится здесь."
+                            )
+                        } else {
+                            AppCard {
+                                val rows = startResults.take(5)
+                                rows.forEachIndexed { index, row ->
+                                    StartResultRow(row = row, onClick = { onNavigate(Routes.COMPETITIONS) })
+                                    if (index < rows.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 68.dp),
+                                            color = MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (block == "favorites") item(key = block) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionHeader(
+                            title = "Мои упражнения",
+                            subtitle = "Избранные упражнения из каталога",
+                            actionLabel = "Выбрать",
                             onAction = { showFavoritesPicker = true }
                         )
-                    } else {
-                        AppCard {
-                            favorites.forEachIndexed { index, ex ->
-                                FavoriteExerciseRow(
-                                    exercise = ex,
-                                    records = records,
-                                    goals = goals,
-                                    trainings = trainings,
-                                    onClick = { onNavigate(Routes.RECORDS) }
-                                )
-                                if (index < favorites.lastIndex) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(start = 68.dp),
-                                        color = MaterialTheme.colorScheme.outlineVariant
+                        if (favorites.isEmpty()) {
+                            EmptyState(
+                                icon = Icons.Default.FitnessCenter,
+                                title = "Упражнения не выбраны",
+                                message = "Выберите упражнения, за результатами которых хотите следить, — они появятся здесь.",
+                                actionLabel = "Выбрать упражнения",
+                                onAction = { showFavoritesPicker = true }
+                            )
+                        } else {
+                            AppCard {
+                                favorites.forEachIndexed { index, ex ->
+                                    FavoriteExerciseRow(
+                                        exercise = ex,
+                                        records = records,
+                                        goals = goals,
+                                        trainings = trainings,
+                                        onClick = { record -> if (record != null) detailKey = record.key else onNavigate(Routes.RECORDS) }
                                     )
+                                    if (index < favorites.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 68.dp),
+                                            color = MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -849,7 +873,7 @@ private fun FavoriteExerciseRow(
     records: List<RecordSummary>,
     goals: List<ExerciseGoal>,
     trainings: List<TrainingWithExercises>,
-    onClick: () -> Unit
+    onClick: (RecordSummary?) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val unit = exercise.defaultUnit
@@ -860,9 +884,6 @@ private fun FavoriteExerciseRow(
 
     val record = remember(records, key) {
         records.firstOrNull { !it.isAnti && it.key == key }
-            ?: records.firstOrNull {
-                !it.isAnti && !it.isCompetition && it.name.equals(exercise.name.trim(), true) && it.isSingleLeg == exercise.isSingleLeg
-            }
     }
     // последний внесённый результат этого упражнения
     val last = remember(trainings, key) {
@@ -880,7 +901,7 @@ private fun FavoriteExerciseRow(
     val goalProgress = goals.firstOrNull { it.recordKey == (record?.key ?: key) }
         ?.let { computeGoalProgress(it, record?.best) }
 
-    Surface(onClick = onClick, color = Color.Transparent) {
+    Surface(onClick = { onClick(record) }, color = Color.Transparent) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

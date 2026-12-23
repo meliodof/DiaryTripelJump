@@ -310,6 +310,7 @@ fun CompetitionCardItem(
     val fullAddr = competition.address ?: competition.location
 
     AppCard(
+        onClick = onEditClick,
         containerColor = if (isSkipped) cs.errorContainer.copy(alpha = 0.2f) else cs.surface
     ) {
         Row(
@@ -498,6 +499,13 @@ fun CompetitionCardItem(
                         color = cs.onSurfaceVariant,
                         modifier = Modifier.padding(end = 12.dp)
                     )
+                }
+                if (onNotesClick != null && attemptLines.isNotEmpty()) {
+                    TextButton(onClick = onNotesClick, contentPadding = PaddingValues(0.dp)) {
+                        Icon(Icons.Default.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Комментарии к попыткам")
+                    }
                 }
                 AttemptNotesList(attemptLines, modifier = Modifier.padding(end = 12.dp))
             }

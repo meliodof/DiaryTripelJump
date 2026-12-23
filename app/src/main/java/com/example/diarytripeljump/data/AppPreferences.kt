@@ -51,6 +51,31 @@ class AppPreferences(context: Context) {
         }.toMap()
         set(value) = prefs.edit().putString(KEY_HIDDEN, value.entries.joinToString("\u001E") { "${it.key}\u001F${it.value}" }).apply()
 
+    private fun comparisonKey(demo: Boolean) = if (demo) "comparison_metrics_demo" else "comparison_metrics_own"
+
+    // JSON preserves order and allows arbitrary punctuation in exercise identifiers.
+    private fun readOrder(key: String): List<String>? {
+        val saved = prefs.getString(key, null) ?: return null
+        return runCatching {
+            val array = org.json.JSONArray(saved)
+            List(array.length()) { array.getString(it) }.distinct()
+        }.getOrNull()
+    }
+
+    private fun saveOrder(key: String, ids: List<String>) {
+        prefs.edit().putString(key, org.json.JSONArray(ids).toString()).apply()
+    }
+
+    var homeOrder: List<String>
+        get() = readOrder("home_order").orEmpty()
+        set(value) = saveOrder("home_order", value)
+
+    fun comparisonMetrics(demo: Boolean): List<String>? =
+        readOrder(comparisonKey(demo) + "_ordered") ?: prefs.getStringSet(comparisonKey(demo), null)?.sorted()
+
+    fun saveComparisonMetrics(demo: Boolean, ids: List<String>) =
+        saveOrder(comparisonKey(demo) + "_ordered", ids)
+
     private fun bestKey(demo: Boolean) = if (demo) "known_best_demo" else "known_best_own"
 
     fun readKnownBest(demo: Boolean): Map<String, Double> {

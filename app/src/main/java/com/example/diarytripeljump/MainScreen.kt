@@ -77,7 +77,6 @@ object Routes {
     const val PROFILE = "profile"
     const val SETTINGS = "settings"
     const val ANALYTICS = "analytics"
-    const val PERIOD_TOTALS = "analytics/period-totals"
     const val VISUALIZATION = "analytics/visualization"
     const val PREPARATION = "analytics/preparation"
     const val RUNUP = "analytics/runup"
@@ -260,14 +259,10 @@ fun MainScreen(
                         AnalyticsScreen(
                             viewModel = viewModel,
                             onOpenProfile = onOpenProfile,
-                            onOpenPeriodTotals = { navController.navigate(Routes.PERIOD_TOTALS) { launchSingleTop = true } },
                             onOpenVisualization = { navController.navigate(Routes.VISUALIZATION) { launchSingleTop = true } },
                             onOpenPreparation = { navController.navigate(Routes.PREPARATION) { launchSingleTop = true } },
                             onOpenRunUp = { navController.navigate(Routes.RUNUP) { launchSingleTop = true } }
                         )
-                    }
-                    composable(Routes.PERIOD_TOTALS) {
-                        PeriodTotalsScreen(viewModel, onBack = { navController.popBackStack() })
                     }
                     composable(
                         route = Routes.RUNUP,

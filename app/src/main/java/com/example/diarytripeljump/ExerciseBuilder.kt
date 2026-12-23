@@ -8,7 +8,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,7 +35,6 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material3.AssistChip
@@ -45,8 +45,6 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
-import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -68,7 +66,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -94,10 +91,10 @@ import com.example.diarytripeljump.data.formatNumber
 import kotlin.math.roundToInt
 
 /** Блок конструктора: свойство, которое уточняет упражнение (и разделяет его рекорды). */
-private enum class BuilderBlock(val label: String, val hint: String, val icon: ImageVector) {
-    SPIKES("Шиповки", "выполняется в шиповках", Icons.AutoMirrored.Filled.DirectionsRun),
-    INVENTORY("Инвентарь", "барьер, тумба, ядро…", Icons.Default.FitnessCenter),
-    SINGLE_LEG("Одна нога", "левая или правая", Icons.AutoMirrored.Filled.DirectionsWalk)
+private enum class BuilderBlock(val label: String, val positionIndex: Int, val icon: ImageVector) {
+    SPIKES("Шиповки", 2, Icons.AutoMirrored.Filled.DirectionsRun),
+    INVENTORY("Инвентарь", 1, Icons.Default.FitnessCenter),
+    SINGLE_LEG("Одна нога", 0, Icons.AutoMirrored.Filled.DirectionsWalk)
 }
 
 internal val EXERCISE_CATEGORIES = ExerciseKinds.options
@@ -153,7 +150,7 @@ fun ExerciseEditorDialog(
     var showErrors by remember { mutableStateOf(false) }
     var showCreateInventory by remember { mutableStateOf(false) }
     var showInventoryManager by remember { mutableStateOf(false) }
-    var showTitleLayout by remember { mutableStateOf(false) }
+    var positioning by remember { mutableStateOf<BuilderBlock?>(null) }
     // только что созданный снаряд сразу выбирается, чтобы можно было указать его вес или размер
     var knownInventory by remember { mutableStateOf(inventoryItems.map { it.id }.toSet()) }
     LaunchedEffect(inventoryItems) {
@@ -181,6 +178,7 @@ fun ExerciseEditorDialog(
     }
 
     fun setAdded(b: BuilderBlock, added: Boolean) {
+        positioning = null
         when (b) {
             BuilderBlock.SPIKES -> inSpikes = added
             BuilderBlock.INVENTORY -> {
@@ -221,8 +219,8 @@ fun ExerciseEditorDialog(
     val kinds = chosenKinds ?: (listOfNotNull(initialCategory) + suggestedKinds).distinct()
     val category = kinds.joinToString(ExerciseKinds.separator).ifBlank { ExerciseKinds.OTHER }
     val anyBlock = inSpikes || singleLeg || hasInventory
-    // продолжение имеет смысл, только когда есть свойства, после которых оно идёт
-    val tail = if (anyBlock) nameAfter.trim() else ""
+    // При снятии последнего блока введённое продолжение остаётся частью названия.
+    val tail = nameAfter.trim()
     val fullName = joinName(baseName, tail)
     val savedLayout = layoutWithContinuation(layout, baseName, tail)
     val preview = RecordsEngine.exerciseTitle(
@@ -248,10 +246,7 @@ fun ExerciseEditorDialog(
                         IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Закрыть") }
                         Text(
                             text = if (start == null) "Новое упражнение" else "Упражнение",
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.weight(1f)
                         )
                         HelpIconButton(onClick = rememberHelp(HelpTopic.F_BUILDER), id = "builder.help")
@@ -286,11 +281,10 @@ fun ExerciseEditorDialog(
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         // --- Поле упражнения: сюда перетаскиваются блоки ---
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            BuilderLabel("Название упражнения")
                             val zoneBorder by animateColorAsState(
                                 targetValue = when {
                                     overZone -> cs.primary
@@ -315,10 +309,7 @@ fun ExerciseEditorDialog(
                                         drawRoundRect(
                                             color = zoneBorder,
                                             cornerRadius = r,
-                                            style = Stroke(
-                                                width = 1.5.dp.toPx(),
-                                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))
-                                            )
+                                            style = Stroke(width = (if (overZone) 2.dp else 1.dp).toPx())
                                         )
                                     }
                                     .animateContentSize()
@@ -350,32 +341,64 @@ fun ExerciseEditorDialog(
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         BuilderBlock.entries.filter { isAdded(it) }.forEach { b ->
-                                            InputChip(
-                                                selected = true,
-                                                onClick = { setAdded(b, false) },
-                                                label = {
-                                                    Text(
-                                                        when (b) {
-                                                            BuilderBlock.SPIKES -> "В шиповках"
-                                                            BuilderBlock.INVENTORY -> inventoryText ?: "Инвентарь"
-                                                            BuilderBlock.SINGLE_LEG -> RecordsEngine.legSuffix(true, legSide).trim()
-                                                                .replaceFirstChar { it.uppercase() }
-                                                        }
+                                            val caption = when (b) {
+                                                BuilderBlock.SPIKES -> "В шиповках"
+                                                BuilderBlock.INVENTORY -> inventoryText ?: "Инвентарь"
+                                                BuilderBlock.SINGLE_LEG -> RecordsEngine.legSuffix(true, legSide).trim()
+                                                    .replaceFirstChar { it.uppercase() }
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (positioning == b) cs.primaryContainer else cs.secondaryContainer,
+                                                contentColor = if (positioning == b) cs.onPrimaryContainer else cs.onSecondaryContainer
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Row(
+                                                        Modifier.weight(1f, fill = false)
+                                                            .clickable(onClickLabel = "Положение в названии") {
+                                                                positioning = if (positioning == b) null else b
+                                                            }
+                                                            .heightIn(min = 48.dp).padding(start = 12.dp, end = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Icon(b.icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                        Text(caption, style = MaterialTheme.typography.labelLarge)
+                                                    }
+                                                    IconButton(onClick = { setAdded(b, false) }) {
+                                                        Icon(Icons.Default.Close, "Убрать блок «" + b.label + "»", Modifier.size(18.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    positioning?.let { block ->
+                                        if (manualTitle != null) {
+                                            Text("Порядок блоков доступен в автоматическом названии.",
+                                                style = MaterialTheme.typography.bodySmall)
+                                        } else {
+                                            BuilderLabel(block.label + " · положение в названии")
+                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                listOf(
+                                                    TitleGrammar.AUTO to "Авто", TitleGrammar.START to "В начале",
+                                                    TitleGrammar.MIDDLE to "В середине", TitleGrammar.END to "В конце"
+                                                ).forEach { (code, text) ->
+                                                    val index = block.positionIndex
+                                                    FilterChip(
+                                                        selected = layout.getOrElse(index) { TitleGrammar.AUTO } == code,
+                                                        onClick = {
+                                                            layout = layout.padEnd(3, TitleGrammar.AUTO).toCharArray()
+                                                                .also { it[index] = code }.concatToString()
+                                                            positioning = null
+                                                        },
+                                                        label = { Text(text) }
                                                     )
-                                                },
-                                                leadingIcon = { Icon(b.icon, contentDescription = null, modifier = Modifier.size(InputChipDefaults.IconSize)) },
-                                                trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Убрать", modifier = Modifier.size(InputChipDefaults.IconSize)) }
-                                            )
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                                if (!anyBlock) {
-                                    Text(
-                                        text = if (dragBlock != null) "Отпустите здесь" else "Перетащите сюда блоки снизу",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant
-                                    )
-                                } else {
+                                if (anyBlock || nameAfter.isNotBlank()) {
                                     // название можно продолжить после свойств: «… в шиповках с разбега»
                                     ExpandableTextField(
                                         value = nameAfter,
@@ -388,48 +411,57 @@ fun ExerciseEditorDialog(
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier.fillMaxWidth().coachTarget("builder.after")
                                     )
-                                    HorizontalDivider(color = cs.outlineVariant)
-                                    BuilderLabel("В тренировках и рекордах")
-                                    if (manualTitle == null) {
-                                        Text(
-                                            styledTitle(preview, name.trim().ifBlank { "Название" }),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = cs.onSurface
-                                        )
-                                        TextButton(onClick = { manualTitle = if (name.isBlank()) "" else preview }) { Text("Изменить название") }
-                                    } else {
-                                        OutlinedTextField(
-                                            value = manualTitle.orEmpty(),
-                                            onValueChange = { manualTitle = it },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            label = { Text("Итоговое название") },
-                                            isError = manualTitle.isNullOrBlank(),
-                                            supportingText = { Text(if (manualTitle.isNullOrBlank()) "Введите название" else "При изменении блоков название останется прежним.") }
-                                        )
-                                        TextButton(onClick = { manualTitle = null }) { Text("Вернуть автоматическое") }
+                                }
+                                if (manualTitle == null) {
+                                    Row(
+                                        Modifier.fillMaxWidth().clickable(onClickLabel = "Изменить итоговое название") {
+                                            positioning = null
+                                            manualTitle = if (name.isBlank()) "" else preview
+                                        }.heightIn(min = 48.dp).padding(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            BuilderLabel("В тренировках и рекордах")
+                                            Text(if (name.isBlank()) "Задать название" else preview,
+                                                style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+                                        }
+                                        Icon(Icons.Default.Edit, "Изменить название", tint = cs.primary)
                                     }
+                                } else {
+                                    OutlinedTextField(
+                                        value = manualTitle.orEmpty(),
+                                        onValueChange = { manualTitle = it },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        label = { Text("Итоговое название") },
+                                        isError = manualTitle.isNullOrBlank(),
+                                        supportingText = { Text(if (manualTitle.isNullOrBlank()) "Введите название" else "Блоки не меняют ручное название.") }
+                                    )
+                                    TextButton(onClick = { manualTitle = null; positioning = null }) { Text("Вернуть автоматическое") }
                                 }
                             }
                         }
 
-                        // --- Палитра блоков ---
-                        Column(modifier = Modifier.coachTarget("builder.blocks"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            BuilderLabel("Блоки — перетащите или нажмите")
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                BuilderBlock.entries.forEach { b ->
-                                    PaletteBlock(
-                                        block = b,
-                                        added = isAdded(b),
-                                        dragging = dragBlock == b,
-                                        onTap = { setAdded(b, !isAdded(b)) },
-                                        onDragStart = { pos -> if (!isAdded(b)) { dragBlock = b; dragPos = pos } },
-                                        onDrag = { delta -> if (dragBlock != null) dragPos += delta },
-                                        onDragEnd = { drop() },
-                                        onDragCancel = { dragBlock = null }
-                                    )
+                        // В палитре остаются только ещё не добавленные свойства.
+                        val available = BuilderBlock.entries.filterNot { isAdded(it) }
+                        if (available.isNotEmpty()) {
+                            Column(modifier = Modifier.coachTarget("builder.blocks"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BuilderLabel(if (dragBlock == null) "Добавить блок" else "Перенесите в рамку")
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    available.forEach { b ->
+                                        PaletteBlock(
+                                            block = b,
+                                            dragging = dragBlock == b,
+                                            onTap = { setAdded(b, true) },
+                                            onDragStart = { pos -> dragBlock = b; dragPos = pos },
+                                            onDrag = { delta -> if (dragBlock != null) dragPos += delta },
+                                            onDragEnd = { drop() },
+                                            onDragCancel = { dragBlock = null }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -556,47 +588,10 @@ fun ExerciseEditorDialog(
                             }
                         }
 
-                        // --- Где в названии стоят свойства: редкая настройка, по умолчанию скрыта ---
-                        if (BuilderBlock.entries.any { isAdded(it) }) {
-                            TextButton(onClick = { showTitleLayout = !showTitleLayout }) {
-                                Text(if (showTitleLayout) "Скрыть порядок слов" else "Порядок слов в названии")
-                            }
-                            if (showTitleLayout) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    BuilderLabel("Место в названии")
-                                    listOf(
-                                        Triple(0, "Нога", BuilderBlock.SINGLE_LEG),
-                                        Triple(1, "Снаряд", BuilderBlock.INVENTORY),
-                                        Triple(2, "Шиповки", BuilderBlock.SPIKES)
-                                    ).filter { isAdded(it.third) }.forEach { (index, label, _) ->
-                                        Text(label, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            listOf(
-                                                TitleGrammar.AUTO to "Авто", TitleGrammar.START to "В начале",
-                                                TitleGrammar.MIDDLE to "В середине", TitleGrammar.END to "В конце"
-                                            ).forEach { (code, text) ->
-                                                FilterChip(
-                                                    selected = layout.getOrElse(index) { TitleGrammar.AUTO } == code,
-                                                    onClick = {
-                                                        layout = layout.padEnd(3, TitleGrammar.AUTO).toCharArray()
-                                                            .also { it[index] = code }.concatToString()
-                                                    },
-                                                    label = { Text(text) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
                         // --- Вид упражнения ---
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             BuilderLabel("Виды упражнения")
-                            Text("Можно выбрать несколько. Цвет задаёт первый выбранный вид.", style = MaterialTheme.typography.bodySmall)
+                            Text("Первый выбранный вид задаёт цвет.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -609,7 +604,14 @@ fun ExerciseEditorDialog(
                                             // силовые измеряются весом — подставляем кг, если единицу ещё не выбирали
                                             if (cat !in kinds && !unitTouched && cat == "Силовое упражнение") unit = ResultUnit.KG
                                         },
-                                        label = { Text(cat.removeSuffix(" упражнение").removePrefix("Упражнение ").replaceFirstChar { it.uppercase() }) }
+                                        label = { Text(ExerciseKinds.shortLabels(cat)) },
+                                        leadingIcon = if (cat in kinds) {
+                                            { Icon(Icons.Default.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
+                                        } else null,
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = exerciseCategoryColor(cat, cs.primary).copy(alpha = 0.23f),
+                                            selectedLabelColor = cs.onSurface
+                                        )
                                     )
                                 }
                             }
@@ -623,15 +625,15 @@ fun ExerciseEditorDialog(
                                 color = cs.onSurfaceVariant
                             )
                         } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            BuilderLabel("Результат измеряется в")
+                            BuilderLabel("Результат")
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 listOf(
-                                    ResultUnit.KG to "кг", ResultUnit.M to "метрах", ResultUnit.CM to "см",
-                                    ResultUnit.SECONDS to "секундах", ResultUnit.REPS to "повторениях",
-                                    ResultUnit.NONE to "не измерять"
+                                    ResultUnit.KG to "кг", ResultUnit.M to "м", ResultUnit.CM to "см",
+                                    ResultUnit.SECONDS to "сек", ResultUnit.REPS to "повторения",
+                                    ResultUnit.NONE to "Не измерять"
                                 ).forEach { (u, label) ->
                                     FilterChip(
                                         selected = unit == u,
@@ -736,11 +738,10 @@ private fun BuilderLabel(text: String) {
     Text(text = text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-/** Блок в палитре: перетаскивается в поле упражнения; нажатие — добавить или убрать. */
+/** Блок добавляется нажатием или перетаскиванием после удержания. */
 @Composable
 private fun PaletteBlock(
     block: BuilderBlock,
-    added: Boolean,
     dragging: Boolean,
     onTap: () -> Unit,
     onDragStart: (Offset) -> Unit,
@@ -751,12 +752,11 @@ private fun PaletteBlock(
     var bounds by remember { mutableStateOf(Rect.Zero) }
     BlockChip(
         block = block,
-        added = added,
         faded = dragging,
         modifier = Modifier
             .onGloballyPositioned { bounds = it.boundsInRoot() }
             .pointerInput(block) {
-                detectDragGestures(
+                detectDragGesturesAfterLongPress(
                     onDragStart = { local -> onDragStart(bounds.topLeft + local) },
                     onDrag = { change, delta ->
                         change.consume()
@@ -774,42 +774,26 @@ private fun PaletteBlock(
 private fun BlockChip(
     block: BuilderBlock,
     modifier: Modifier = Modifier,
-    added: Boolean = false,
     faded: Boolean = false,
     highlighted: Boolean = false
 ) {
     val cs = MaterialTheme.colorScheme
-    val container = when {
-        highlighted -> cs.primary
-        added -> cs.surfaceContainerHigh
-        else -> cs.secondaryContainer
-    }
-    val content = when {
-        highlighted -> cs.onPrimary
-        added -> cs.onSurfaceVariant
-        else -> cs.onSecondaryContainer
-    }
+    val container = if (highlighted) cs.primary else cs.secondaryContainer
+    val content = if (highlighted) cs.onPrimary else cs.onSecondaryContainer
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = container.copy(alpha = if (faded) 0.4f else 1f),
         contentColor = content
     ) {
         Row(
-            modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(Icons.Default.DragIndicator, contentDescription = null, modifier = Modifier.size(16.dp))
             Icon(block.icon, contentDescription = null, modifier = Modifier.size(18.dp))
-            Column {
-                Text(block.label, style = MaterialTheme.typography.labelLarge)
-                Text(
-                    text = if (added) "добавлен · нажмите, чтобы убрать" else block.hint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = content.copy(alpha = 0.75f)
-                )
-            }
+            Text(block.label, style = MaterialTheme.typography.labelLarge)
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
         }
     }
 }

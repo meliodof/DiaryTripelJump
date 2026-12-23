@@ -1,6 +1,15 @@
 package com.example.diarytripeljump
 
 import com.example.diarytripeljump.ui.components.ExpandableTextField
+import com.example.diarytripeljump.ui.components.PositionGroup
+import com.example.diarytripeljump.ui.components.PositionHandle
+import com.example.diarytripeljump.ui.components.positionTarget
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.ui.semantics.Role
 import com.example.diarytripeljump.ui.components.coachTarget
 import com.example.diarytripeljump.ui.components.LocalConfirm
 import com.example.diarytripeljump.data.HelpTopic
@@ -115,7 +124,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.diarytripeljump.data.datedAttempts
 import com.example.diarytripeljump.data.Aggregation
 import com.example.diarytripeljump.data.AnalyticsSeries
 import com.example.diarytripeljump.data.ChartConfig
@@ -137,9 +145,7 @@ import com.example.diarytripeljump.data.RecordsEngine
 import com.example.diarytripeljump.data.SeriesGroup
 import com.example.diarytripeljump.data.SeriesStyle
 import com.example.diarytripeljump.data.VisualizationConfig
-import com.example.diarytripeljump.data.formatNumber
 import com.example.diarytripeljump.ui.components.AppCard
-import com.example.diarytripeljump.ui.components.pluralRu
 import androidx.compose.material.icons.filled.EmojiEvents
 import com.example.diarytripeljump.ui.components.ChartWindow
 import com.example.diarytripeljump.ui.components.pinchZoom
@@ -184,7 +190,6 @@ fun AnalyticsScreen(
     viewModel: DiaryViewModel,
     onOpenProfile: () -> Unit,
     onOpenVisualization: () -> Unit,
-    onOpenPeriodTotals: () -> Unit,
     onOpenPreparation: () -> Unit = {},
     onOpenRunUp: () -> Unit = {}
 ) {
@@ -208,18 +213,6 @@ fun AnalyticsScreen(
             contentPadding = screenContentPadding(inner),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item(key = "period_totals") {
-                AppCard(onClick = onOpenPeriodTotals) {
-                    Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        IconBadge(Icons.Default.EmojiEvents, tint = cs.primary, size = 48.dp)
-                        Column(Modifier.weight(1f)) {
-                            Text("Итоги периода", style = MaterialTheme.typography.titleMedium)
-                            Text("Текстовый отчёт за месяц или год", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
             item(key = "visualization") {
                 AppCard(modifier = Modifier.coachTarget("analytics.visualization"), onClick = onOpenVisualization) {
                     Row(
@@ -248,9 +241,9 @@ fun AnalyticsScreen(
                     ) {
                         IconBadge(icon = Icons.Default.EmojiEvents, tint = cs.tertiary, size = 48.dp, iconSize = 26.dp)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Подготовка к старту", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+                            Text("Сравнение периодов", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                             Text(
-                                "Ориентир прыжка, подсказка и сравнение подготовки к разным стартам",
+                                "Тренировки и результаты стартов",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant
                             )
@@ -305,9 +298,30 @@ fun VisualizationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
     }
     val now = remember { System.currentTimeMillis() }
 
+    val chartList = rememberLazyListState()
+    var focusChart by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(focusChart, config.charts) {
+        val id = focusChart ?: return@LaunchedEffect
+        val index = config.charts.indexOfFirst { it.id == id }
+        if (index >= 0) {
+            // Перед графиками идут выбор периода и кнопка добавления.
+            try {
+                chartList.animateScrollToItem(index + 2)
+            } finally {
+                if (focusChart == id) focusChart = null
+            }
+        }
+    }
+
     fun update(change: VisualizationConfig.() -> VisualizationConfig) = viewModel.updateVisualization { it.change() }
     fun updateChart(id: Long, change: ChartConfig.() -> ChartConfig) =
         update { copy(charts = charts.map { if (it.id == id) it.change() else it }) }
+
+    fun moveChart(id: Long, target: Int) = update {
+        val source = charts.indexOfFirst { it.id == id }
+        if (source < 0 || target !in charts.indices || source == target) this
+        else copy(charts = charts.toMutableList().apply { add(target, removeAt(source)) })
+    }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         Row(
@@ -318,39 +332,48 @@ fun VisualizationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
             Text(text = "Визуализация", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             HelpIconButton(onClick = rememberHelp(HelpTopic.F_VISUALIZATION), id = "viz.help")
         }
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                SegmentedControl(
-                    modifier = Modifier.coachTarget("viz.range"),
-                    options = ChartRange.entries.map { it.label },
-                    selectedIndex = config.range.ordinal,
-                    onSelect = { i -> update { copy(range = ChartRange.entries[i]) } }
-                )
-            }
-            item {
-                OutlinedButton(onClick = { pickerFor = NEW_CHART }, modifier = Modifier.fillMaxWidth().coachTarget("viz.add")) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Добавить график")
+        PositionGroup {
+            LazyColumn(
+                state = chartList,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    SegmentedControl(
+                        modifier = Modifier.coachTarget("viz.range"),
+                        options = ChartRange.entries.map { it.label },
+                        selectedIndex = config.range.ordinal,
+                        onSelect = { i -> update { copy(range = ChartRange.entries[i]) } }
+                    )
+                }
+                item {
+                    OutlinedButton(onClick = { pickerFor = NEW_CHART }, modifier = Modifier.fillMaxWidth().coachTarget("viz.add")) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Добавить график")
+                    }
+                }
+                itemsIndexed(config.charts, key = { _, chart -> "chart:" + chart.id }) { index, chart ->
+                    ChartCard(
+                        chart = chart,
+                        index = index,
+                        count = config.charts.size,
+                        onMove = { target ->
+                            moveChart(chart.id, target)
+                            focusChart = chart.id
+                        },
+                        onKind = { kind -> updateChart(chart.id) { copy(kind = kind) } },
+                        byId = byId,
+                        range = config.range,
+                        now = now,
+                        onSettings = { editingChart = chart },
+                        onAddSeries = { pickerFor = chart.id },
+                        onToggle = { id -> updateChart(chart.id) { copy(series = series.map { if (it.id == id) it.copy(visible = !it.visible) else it }) } },
+                        onEditStyle = { editingStyle = chart.id to it }
+                    )
                 }
             }
-            items(config.charts, key = { "chart:" + it.id }) { chart ->
-                ChartCard(
-                    chart = chart,
-                    byId = byId,
-                    range = config.range,
-                    now = now,
-                    onSettings = { editingChart = chart },
-                    onAddSeries = { pickerFor = chart.id },
-                    onToggle = { id -> updateChart(chart.id) { copy(series = series.map { if (it.id == id) it.copy(visible = !it.visible) else it }) } },
-                    onEditStyle = { editingStyle = chart.id to it }
-                )
-            }
-
         }
     }
 
@@ -368,6 +391,7 @@ fun VisualizationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                         val newId = (charts.maxOfOrNull { it.id } ?: 0) + 1
                         copy(charts = charts + ChartConfig(id = newId, title = title, series = listOf(SeriesStyle(id, SeriesStyle.AUTO_COLOR))))
                     }
+                    focusChart = viewModel.visualization.value.charts.lastOrNull()?.id
                     pickerFor = null
                 },
                 onDismiss = { pickerFor = null }
@@ -432,9 +456,14 @@ fun VisualizationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
 private const val NEW_CHART = -1L
 
 /** Карточка одного графика: заголовок, график, масштаб и показатели. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChartCard(
     chart: ChartConfig,
+    index: Int,
+    count: Int,
+    onMove: (Int) -> Unit,
+    onKind: (ChartKind) -> Unit,
     byId: Map<String, AnalyticsSeries>,
     range: ChartRange,
     now: Long,
@@ -463,45 +492,83 @@ private fun ChartCard(
     }
     // на весь экран: состояние переживает поворот экрана
     var expanded by rememberSaveable(chart.id) { mutableStateOf(true) }
+    var choosingKind by remember(chart.id) { mutableStateOf(false) }
     var fullscreen by rememberSaveable(chart.id) { mutableStateOf(false) }
     val draw: @Composable (Dp) -> Unit = { height ->
         MultiSeriesChart(plots, chart.mode, chart.fromZero, chart.byOrder || chart.aggregation == Aggregation.EACH, unitOverride, chart.kind, height)
     }
 
-    AppCard(modifier = Modifier.coachTarget("viz.chart")) {
-        Column(modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(chart.title, style = MaterialTheme.typography.titleMedium, color = cs.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    val target = Modifier.fillMaxWidth().positionTarget(index)
+    AppCard(modifier = if (index == 0) target.coachTarget("viz.chart") else target) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PositionHandle(index = index, count = count, onMove = onMove, label = "График")
+                Row(
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).clip(MaterialTheme.shapes.small)
+                        .clickable(role = Role.Button, onClickLabel = if (expanded) "Свернуть график" else "Раскрыть график") {
+                            expanded = !expanded
+                            choosingKind = false
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
-                        "${chart.kind.label} · ${chart.aggregation.label} · ${chart.mode.label}" + if (chart.smoothing) " · сглаживание" else "",
+                        chart.title.ifBlank { "График" },
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurface,
+                        maxLines = if (expanded) Int.MAX_VALUE else 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null, tint = cs.onSurfaceVariant)
+                }
+            }
+            if (expanded) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { choosingKind = !choosingKind }, contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier.weight(1f)) {
+                        Text(chart.kind.label, modifier = Modifier.weight(1f))
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = if (choosingKind) "Скрыть виды графика" else "Изменить вид графика")
+                    }
+                    if (plots.isNotEmpty()) {
+                        IconButton(onClick = { fullscreen = true }, modifier = Modifier.coachTarget("viz.fullscreen")) {
+                            Icon(Icons.Default.OpenInFull, contentDescription = "На весь экран", tint = cs.onSurfaceVariant)
+                        }
+                    }
+                    IconButton(onClick = onSettings) {
+                        Icon(Icons.Default.Tune, contentDescription = "Настроить график", tint = cs.onSurfaceVariant)
+                    }
+                }
+                if (choosingKind) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ChartKind.entries.forEach { kind ->
+                            ToggleChip(kind.label, chart.kind == kind, {
+                                onKind(kind)
+                                choosingKind = false
+                            })
+                        }
+                    }
+                }
+                if (chosen.isNotEmpty()) {
+                    Text(
+                        listOfNotNull(
+                            if (chosen.all { byId[it.id]?.group == SeriesGroup.TRAINING }) "По неделям" else chart.aggregation.label,
+                            chart.mode.label.takeUnless { chart.mode == ChartMode.ABSOLUTE },
+                            "Сглаживание".takeIf { chart.smoothing }
+                        ).joinToString(" · "),
+                        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Изменить расчёт", onClick = onSettings).padding(vertical = 6.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant
                     )
                 }
-                TextButton(onClick = { expanded = !expanded }) {
-                    Text(if (expanded) "Свернуть" else "Раскрыть")
-                }
-                if (expanded && plots.isNotEmpty()) {
-                    IconButton(onClick = { fullscreen = true }, modifier = Modifier.coachTarget("viz.fullscreen")) {
-                        Icon(Icons.Default.OpenInFull, contentDescription = "На весь экран", tint = cs.onSurfaceVariant)
-                    }
-                }
-                IconButton(onClick = onSettings) { Icon(Icons.Default.Tune, contentDescription = "Настроить график", tint = cs.onSurfaceVariant) }
-            }
-            if (expanded) {
                 // итог за период по первому показателю: последнее значение и изменение, зелёным — к лучшему
                 plots.firstOrNull()?.let { SummaryLine(it, unitOverride) }
-                Column(modifier = Modifier.padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     when {
-                        chosen.isEmpty() -> Text(
-                            "Добавьте показатель: упражнение, старты, вес или разбег",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 24.dp)
-                        )
+                        chosen.isEmpty() -> Unit
                         plots.isEmpty() -> Text(
-                            "За этот период данных нет",
+                            if (chosen.none { it.visible }) "Нажмите на глаз, чтобы показать данные" else "За этот период данных нет",
                             style = MaterialTheme.typography.bodyMedium,
                             color = cs.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 24.dp)
@@ -541,10 +608,10 @@ private fun ChartCard(
                             }
                         }
                     }
-                    TextButton(onClick = onAddSeries) {
+                    TextButton(onClick = onAddSeries, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Показатель")
+                        Text("Добавить показатель")
                     }
                 }
             }
@@ -557,13 +624,14 @@ private fun ChartCard(
 }
 
 /** Итог показателя за период: последнее значение и изменение от первой точки — зелёным к лучшему, красным к худшему. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SummaryLine(plot: Plot, unitOverride: String?) {
     val cs = MaterialTheme.colorScheme
     val s = ChartData.summary(plot.points.map { it.raw }, plot.series.lowerIsBetter) ?: return
     val unit = unitOverride ?: plot.series.unit
     val dec = if (unitOverride != null) 0 else ChartData.maxDecimals(plot.series.unit)
-    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("${ChartData.formatTrim(s.last, dec)} $unit", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
         if (s.improved != null) {
             val good = s.improved
@@ -578,7 +646,6 @@ private fun SummaryLine(plot: Plot, unitOverride: String?) {
                 )
             }
         }
-        Text("за период", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
     }
 }
 
@@ -1170,97 +1237,4 @@ private fun SeriesStyleDialog(
         confirmButton = { Button(onClick = { onSave(style) }) { Text("Готово") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )
-}
-
-
-@Composable
-fun PeriodTotalsScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
-    val trainings by viewModel.allTrainingsWithExercises.collectAsState()
-    val competitions by viewModel.allCompetitions.collectAsState()
-    val today = com.example.diarytripeljump.ui.components.rememberTodayStart()
-    var annual by rememberSaveable { mutableStateOf(false) }
-    val calendar = remember(today, annual) {
-        java.util.Calendar.getInstance().apply {
-            timeInMillis = today
-            set(if (annual) java.util.Calendar.DAY_OF_YEAR else java.util.Calendar.DAY_OF_MONTH, 1)
-        }
-    }
-    val from = calendar.timeInMillis
-    val now = System.currentTimeMillis()
-    val summary = remember(trainings, from, now) {
-        com.example.diarytripeljump.data.trainingSummary(trainings, from, now)
-    }
-    val starts = remember(competitions, from, today) {
-        competitions.mapNotNull { competition ->
-            competition.datedAttempts(today).filter { it.date >= from }.maxByOrNull { it.value }
-                ?.let { competition.name to it }
-        }
-    }
-    val best = starts.maxByOrNull { it.second.value }
-    val dateFormat = remember { SimpleDateFormat("d MMMM yyyy", Locale("ru")) }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад") }
-            Text("Итоги периода", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            HelpIconButton(onClick = rememberHelp(HelpTopic.PERIOD_TOTALS), id = "period.help")
-        }
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                SegmentedControl(listOf("Этот месяц", "Этот год"), if (annual) 1 else 0, { annual = it == 1 })
-                Text("${dateFormat.format(Date(from))} — ${dateFormat.format(Date(today))}",
-                    modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
-            }
-            item {
-                PeriodReportSection("Регулярность") {
-                    val completed = summary.sessions
-                    val days = summary.activeDays
-                    Text(if (completed == 0) "За этот период нет тренировок с отметкой о выполнении."
-                        else "Выполнено $completed ${pluralRu(completed, "занятие", "занятия", "занятий")} за $days ${pluralRu(days, "день", "дня", "дней")}.")
-                    Text("Пропусков: ${summary.skipped}. Запланировано в прошедшей части периода: ${summary.planned}. Сейчас идут: ${summary.unmarked}.")
-                }
-            }
-            item {
-                PeriodReportSection("Тренировочная нагрузка") {
-                    if (summary.sessions > 0) {
-                        Text("В выполненных тренировках записано упражнений: ${summary.exercises}, подходов: ${summary.sets}. Среднее число упражнений за занятие — ${ChartData.formatTrim(summary.averageExercises, 1)}.")
-                    }
-                    if (summary.durationCount == 0) Text("Длительность выполненных занятий пока не указана.")
-                    else Text("Записано ${summary.minutes} мин нагрузки. Средняя длительность — ${ChartData.formatTrim(summary.minutes.toDouble() / summary.durationCount, 1)} мин по ${summary.durationCount} из ${summary.sessions} занятий.")
-                }
-            }
-            item {
-                PeriodReportSection("Частые упражнения") {
-                    if (summary.frequencies.isEmpty()) Text("В выполненных тренировках пока нет записей об упражнениях.")
-                    else summary.frequencies.take(5).forEach { exercise ->
-                        Text("${exercise.title} — записей: ${exercise.entries}, тренировок: ${exercise.sessions}.")
-                    }
-                }
-            }
-            item {
-                PeriodReportSection("Выступления") {
-                    if (best == null) Text("За этот период в карточках стартов нет действительных попыток классического тройного прыжка.")
-                    else {
-                        val (name, attempt) = best
-                        val stage = if (attempt.qualification) "квалификация" else "финал или основной этап"
-                        Text("Соревнований с результатом: ${starts.size}. Лучший прыжок — ${ChartData.formatTrim(attempt.value, 2)} м.")
-                        Text("$name · $stage · ${dateFormat.format(Date(attempt.date))}")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PeriodReportSection(title: String, content: @Composable () -> Unit) {
-    AppCard {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            content()
-        }
-    }
 }

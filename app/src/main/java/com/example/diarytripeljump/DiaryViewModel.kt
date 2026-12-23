@@ -101,6 +101,14 @@ class DiaryViewModel(
     private val preferences: AppPreferences
 ) : ViewModel() {
 
+    private val _homeOrder = MutableStateFlow(preferences.homeOrder)
+    val homeOrder = _homeOrder.asStateFlow()
+
+    fun setHomeOrder(order: List<String>) {
+        preferences.homeOrder = order
+        _homeOrder.value = order
+    }
+
     private val _hiddenHomeBlocks = MutableStateFlow(preferences.hiddenHomeBlocks)
     val hiddenHomeBlocks = _hiddenHomeBlocks.asStateFlow()
 
@@ -183,6 +191,15 @@ class DiaryViewModel(
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, AppSharing, emptyList())
 
     private val demoDiary = preferences.useDemoData
+    private val _comparisonMetrics = MutableStateFlow(preferences.comparisonMetrics(demoDiary))
+    val comparisonMetrics = _comparisonMetrics.asStateFlow()
+
+    fun selectComparisonMetrics(ids: List<String>) {
+        val order = ids.distinct()
+        preferences.saveComparisonMetrics(demoDiary, order)
+        _comparisonMetrics.value = order
+    }
+
     private val recordTracker = RecordTracker(preferences.readKnownBest(demoDiary)) {
         preferences.writeKnownBest(demoDiary, it)
     }
@@ -648,17 +665,19 @@ class DiaryViewModel(
         val clean = name.trim()
         if (clean.isBlank()) return
         viewModelScope.launch {
-            val complexId = if (id == null) {
-                repository.insertComplex(ExerciseComplex(name = clean, description = description?.takeIf { it.isNotBlank() }))
-            } else {
-                val old = repository.getAllComplexes().first().firstOrNull { it.complex.id == id }?.complex ?: return@launch
-                repository.updateComplex(old.copy(name = clean, description = description?.takeIf { it.isNotBlank() }))
-                repository.deleteComplexItems(id)
-                id
+            repository.inTransaction {
+                val complexId = if (id == null) {
+                    repository.insertComplex(ExerciseComplex(name = clean, description = description?.takeIf { it.isNotBlank() }))
+                } else {
+                    val old = repository.getAllComplexes().first().firstOrNull { it.complex.id == id }?.complex ?: return@inTransaction
+                    repository.updateComplex(old.copy(name = clean, description = description?.takeIf { it.isNotBlank() }))
+                    repository.deleteComplexItems(id)
+                    id
+                }
+                repository.insertComplexItems(
+                    exerciseIds.distinct().mapIndexed { i, exId -> ComplexExercise(complexId = complexId, exerciseId = exId, position = i) }
+                )
             }
-            repository.insertComplexItems(
-                exerciseIds.distinct().mapIndexed { i, exId -> ComplexExercise(complexId = complexId, exerciseId = exId, position = i) }
-            )
         }
     }
 

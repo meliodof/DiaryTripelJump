@@ -9,7 +9,7 @@ import com.example.diarytripeljump.data.HelpTopic
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,8 +28,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FitnessCenter
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Search
@@ -78,7 +76,14 @@ import com.example.diarytripeljump.ui.components.IconBadge
 import com.example.diarytripeljump.ui.components.MenuAction
 import com.example.diarytripeljump.ui.components.OverflowMenu
 import com.example.diarytripeljump.ui.components.SegmentedControl
-import com.example.diarytripeljump.ui.components.StatusPill
+import com.example.diarytripeljump.ui.components.PositionGroup
+import com.example.diarytripeljump.ui.components.PositionHandle
+import com.example.diarytripeljump.ui.components.positionTarget
+import com.example.diarytripeljump.data.ResultUnit
+import androidx.compose.runtime.key
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedButton
 import com.example.diarytripeljump.ui.components.ToggleChip
 import com.example.diarytripeljump.ui.components.destructiveButtonColors
 import com.example.diarytripeljump.ui.components.pluralRu
@@ -87,7 +92,7 @@ import com.example.diarytripeljump.ui.components.screenContentPadding
 private val CategoryFilterOptions = listOf("Все виды", "Беговые", "Техника", "Силовые", "Прыжковые", "ОФП")
 
 private fun matchesCategory(ex: Exercise, filter: Int): Boolean =
-    ExerciseKinds.options.getOrNull(filter - 1)?.let { ExerciseKinds.matches(ex.categoryName, it) } ?: true
+    ExerciseKinds.options.getOrNull(filter - 1)?.let { ExerciseKinds.matches(ExerciseKinds.display(ex), it) } ?: true
 
 /** Вкладка «Каталог»: переключатель «Упражнения / Комплексы». */
 @OptIn(ExperimentalLayoutApi::class)
@@ -133,20 +138,24 @@ fun CatalogScreen(
     val collator = remember { java.text.Collator.getInstance(java.util.Locale("ru")) }
     val query = searchQuery.trim()
 
+    val titles = remember(exercises) { exercises.associate { it.id to it.title() } }
     val filtered = remember(exercises, categoryFilter, query, sortMode, onlyFavorites) {
         val base = exercises
             .filter { matchesCategory(it, categoryFilter) }
             .filter { !onlyFavorites || it.isFavorite }
-            .filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
+            .filter { query.isBlank() || it.name.contains(query, ignoreCase = true) || titles.getValue(it.id).contains(query, ignoreCase = true) }
         when (sortMode) {
-            1 -> base.sortedWith { a, b -> collator.compare(a.name.trim(), b.name.trim()) }
-            2 -> base.sortedWith { a, b -> collator.compare(b.name.trim(), a.name.trim()) }
+            1 -> base.sortedWith { a, b -> collator.compare(titles.getValue(a.id), titles.getValue(b.id)) }
+            2 -> base.sortedWith { a, b -> collator.compare(titles.getValue(b.id), titles.getValue(a.id)) }
             else -> base.sortedBy { it.id }
         }
     }
 
     val filteredComplexes = remember(complexes, query, sortMode) {
-        val base = complexes.filter { query.isBlank() || it.complex.name.contains(query, ignoreCase = true) }
+        val base = complexes.filter { block ->
+            query.isBlank() || block.complex.name.contains(query, ignoreCase = true) ||
+                block.exercises.any { it.title().contains(query, ignoreCase = true) }
+        }
         when (sortMode) {
             1 -> base.sortedWith { a, b -> collator.compare(a.complex.name.trim(), b.complex.name.trim()) }
             2 -> base.sortedWith { a, b -> collator.compare(b.complex.name.trim(), a.complex.name.trim()) }
@@ -227,12 +236,6 @@ fun CatalogScreen(
                         onSelect = { sortMode = it }
                     )
                     if (tab == 0) {
-                        DropdownFilterChip(
-                            title = "Все виды",
-                            options = CategoryFilterOptions,
-                            selectedIndex = categoryFilter,
-                            onSelect = { categoryFilter = it }
-                        )
                         ToggleChip(label = "Избранное", selected = onlyFavorites, onClick = { onlyFavorites = !onlyFavorites })
                         ToggleChip(label = "Инвентарь", selected = false, onClick = { showInventoryDialog = true })
                     }
@@ -241,12 +244,14 @@ fun CatalogScreen(
 
             if (tab == 0) {
                 item {
-                    // названия показываются обычным текстом, поэтому подписи о цветах свойств больше нет
-                    Text(
-                        text = "${filtered.size} ${pluralRu(filtered.size, "упражнение", "упражнения", "упражнений")}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant
-                    )
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CategoryFilterOptions.forEachIndexed { index, label ->
+                            ToggleChip(label, categoryFilter == index, { categoryFilter = if (index == categoryFilter) 0 else index })
+                        }
+                    }
                 }
                 if (filtered.isEmpty()) {
                     val filtering = query.isNotBlank() || onlyFavorites || categoryFilter != 0
@@ -290,6 +295,9 @@ fun CatalogScreen(
                         ComplexCard(
                             complex = c,
                             onEdit = { editingComplex = c; showComplexEditor = true },
+                            onReorder = { ids ->
+                                viewModel.saveComplex(c.complex.id, c.complex.name, c.complex.description, ids)
+                            },
                             onDelete = { complexToDelete = c }
                         )
                     }
@@ -468,17 +476,25 @@ private fun ExerciseCatalogRow(
 ) {
     val cs = MaterialTheme.colorScheme
     // нажатие на упражнение открывает конструктор
-    val accent = exerciseCategoryColor(exercise.categoryName, cs.primary)
+    val category = ExerciseKinds.display(exercise)
+    val accent = exerciseCategoryColor(category, cs.primary)
+    val hasGoal = exercise.defaultUnit != ResultUnit.NONE && !com.example.diarytripeljump.data.RunUp.isExercise(exercise.name)
+    val goalLabel = if (goalProgress == null) "Поставить цель" else "Изменить цель"
     AppCard(onClick = onEdit, containerColor = accent.copy(alpha = 0.13f).compositeOver(cs.surfaceContainerLow),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.55f))) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconBadge(icon = Icons.Default.FitnessCenter, tint = cs.primary)
+            if (hasGoal) {
+                IconButton(onClick = onSetGoal) {
+                    Icon(Icons.Default.Flag, contentDescription = goalLabel,
+                        tint = if (goalProgress == null) cs.onSurfaceVariant else MaterialTheme.extraColors.gold)
+                }
+            } else Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 // снаряд, шиповки и нога — прямо в названии
                 Text(
@@ -488,31 +504,22 @@ private fun ExerciseCatalogRow(
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
-                val tags = buildList {
-                    exercise.categoryName?.let { add(ExerciseKinds.shortLabels(it)) }
-                    add(
-                        if (com.example.diarytripeljump.data.RunUp.isExercise(exercise.name)) "попадание и перенос отметки"
-                        else when (exercise.defaultUnit) {
-                            com.example.diarytripeljump.data.ResultUnit.KG -> "результат в кг"
-                            com.example.diarytripeljump.data.ResultUnit.M -> "результат в метрах"
-                            com.example.diarytripeljump.data.ResultUnit.CM -> "результат в см"
-                            com.example.diarytripeljump.data.ResultUnit.SECONDS -> "результат в секундах"
-                            com.example.diarytripeljump.data.ResultUnit.REPS -> "результат в повторениях"
-                            com.example.diarytripeljump.data.ResultUnit.NONE -> "без числового результата"
-                        }
-                    )
+                val unit = when (exercise.defaultUnit) {
+                    ResultUnit.KG -> "кг"
+                    ResultUnit.M -> "м"
+                    ResultUnit.CM -> "см"
+                    ResultUnit.SECONDS -> "сек"
+                    ResultUnit.REPS -> "повторения"
+                    ResultUnit.NONE -> "без измерения"
                 }
-                if (tags.isNotEmpty()) {
-                    Text(
-                        text = tags.joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                val measure = if (com.example.diarytripeljump.data.RunUp.isExercise(exercise.name)) "разбег" else unit
+                Text(
+                    text = listOf(ExerciseKinds.shortLabels(category), measure).filter { it.isNotBlank() }.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant
+                )
                 if (goalProgress != null) {
-                    GoalProgressBlock(goalProgress, modifier = Modifier.padding(top = 4.dp))
+                    GoalProgressBlock(goalProgress, modifier = Modifier.clickable(onClick = onSetGoal).padding(top = 4.dp))
                 }
             }
             IconButton(onClick = onToggleFavorite) {
@@ -523,8 +530,8 @@ private fun ExerciseCatalogRow(
                 )
             }
             OverflowMenu(
-                actions = listOf(
-                    MenuAction(if (goalProgress == null) "Поставить цель" else "Изменить цель", Icons.Default.Flag, onClick = onSetGoal),
+                actions = listOfNotNull(
+                    if (hasGoal) MenuAction(goalLabel, Icons.Default.Flag, onClick = onSetGoal) else null,
                     MenuAction("Редактировать", Icons.Default.Edit, onClick = onEdit),
                     MenuAction("Удалить", Icons.Default.DeleteOutline, destructive = true, onClick = onDelete)
                 )
@@ -534,7 +541,7 @@ private fun ExerciseCatalogRow(
 }
 
 @Composable
-private fun ComplexCard(complex: ComplexUi, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun ComplexCard(complex: ComplexUi, onEdit: () -> Unit, onReorder: (List<Long>) -> Unit, onDelete: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val n = complex.exercises.size
     // нажатие на карточку открывает редактирование состава и порядка
@@ -568,14 +575,59 @@ private fun ComplexCard(complex: ComplexUi, onEdit: () -> Unit, onDelete: () -> 
             }
             if (complex.exercises.isNotEmpty()) {
                 HorizontalDivider(modifier = Modifier.padding(top = 8.dp, end = 12.dp), color = cs.outlineVariant)
-                Column(
-                    modifier = Modifier.padding(top = 8.dp, end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    complex.exercises.forEachIndexed { i, ex ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            StatusPill(text = "${i + 1}", contentColor = cs.onSecondaryContainer, containerColor = cs.secondaryContainer)
-                            Text(ex.styledTitle(), style = MaterialTheme.typography.bodyMedium, color = cs.onSurface)
+                ComplexMembers(
+                    exercises = complex.exercises,
+                    onReorder = onReorder,
+                    modifier = Modifier.padding(top = 8.dp, end = 10.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComplexMembers(
+    exercises: List<Exercise>,
+    onReorder: (List<Long>) -> Unit,
+    modifier: Modifier = Modifier,
+    onReplace: ((Long) -> Unit)? = null,
+    onRemove: ((Long) -> Unit)? = null
+) {
+    val cs = MaterialTheme.colorScheme
+    PositionGroup {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            exercises.forEachIndexed { index, exercise ->
+                key(exercise.id) {
+                    val color = exerciseCategoryColor(ExerciseKinds.display(exercise), cs.primary)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().positionTarget(index),
+                        color = color.copy(alpha = 0.12f).compositeOver(cs.surfaceContainerLow),
+                        shape = MaterialTheme.shapes.medium
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            PositionHandle(
+                                index = index, count = exercises.size, color = color,
+                                onMove = { target ->
+                                    if (target in exercises.indices && index != target) {
+                                        val ids = exercises.map { it.id }.toMutableList()
+                                        ids.add(target, ids.removeAt(index))
+                                        onReorder(ids)
+                                    }
+                                }
+                            )
+                            val textAction = if (onReplace != null) Modifier.clickable(onClickLabel = "Заменить упражнение") {
+                                onReplace(exercise.id)
+                            } else Modifier
+                            Text(
+                                exercise.styledTitle(),
+                                modifier = Modifier.weight(1f).then(textAction).padding(horizontal = 6.dp, vertical = 12.dp),
+                                style = MaterialTheme.typography.bodyMedium, color = cs.onSurface
+                            )
+                            if (onRemove != null) {
+                                IconButton(onClick = { onRemove(exercise.id) }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Убрать из комплекса", tint = cs.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
                 }
@@ -599,7 +651,11 @@ fun ComplexEditorDialog(
     var selected by remember { mutableStateOf<List<Long>>(initial?.exercises?.map { it.id } ?: emptyList()) }
     var showError by remember { mutableStateOf(false) }
 
-    val byId = remember(allExercises) { allExercises.associateBy { it.id } }
+    val byId = remember(allExercises, initial) {
+        (initial?.exercises.orEmpty() + allExercises).associateBy { it.id }
+    }
+    var pickerOpen by remember { mutableStateOf(false) }
+    var replacing by remember { mutableStateOf<Long?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -628,60 +684,31 @@ fun ComplexEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Text("Состав (${selected.size})", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                if (selected.isEmpty()) {
-                    Text(
-                        "Выберите упражнения ниже — порядок можно менять стрелками.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant
-                    )
-                }
-                selected.forEachIndexed { i, id ->
-                    val ex = byId[id] ?: return@forEachIndexed
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusPill(text = "${i + 1}", contentColor = cs.onSecondaryContainer, containerColor = cs.secondaryContainer)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            ex.styledTitle(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        IconButton(
-                            enabled = i > 0,
-                            onClick = { selected = selected.toMutableList().also { java.util.Collections.swap(it, i, i - 1) } },
-                            modifier = Modifier.size(32.dp)
-                        ) { Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Выше") }
-                        IconButton(
-                            enabled = i < selected.lastIndex,
-                            onClick = { selected = selected.toMutableList().also { java.util.Collections.swap(it, i, i + 1) } },
-                            modifier = Modifier.size(32.dp)
-                        ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Ниже") }
-                        IconButton(
-                            onClick = { selected = selected.filter { it != id } },
-                            modifier = Modifier.size(32.dp)
-                        ) { Icon(Icons.Default.Close, contentDescription = "Убрать") }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Состав · " + selected.size, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    TextButton(enabled = allExercises.isNotEmpty(), onClick = {
+                        replacing = null
+                        pickerOpen = true
+                    }) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Text("Добавить")
                     }
+                }
+                if (selected.isEmpty()) {
+                    Text(if (allExercises.isEmpty()) "Сначала создайте упражнения в каталоге." else "Выберите минимум два упражнения.",
+                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                } else {
+                    Text("Номер — порядок, название — замена.", style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant)
+                    ComplexMembers(
+                        exercises = selected.mapNotNull { byId[it] },
+                        onReorder = { selected = it },
+                        onReplace = { replacing = it; pickerOpen = true },
+                        onRemove = { id -> selected = selected.filterNot { it == id } }
+                    )
                 }
                 if (showError && selected.size < 2) {
                     Text("Добавьте минимум два упражнения", style = MaterialTheme.typography.bodySmall, color = cs.error)
-                }
-
-                HorizontalDivider(color = cs.outlineVariant)
-                Text("Упражнения", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    allExercises.forEach { ex ->
-                        val isSel = ex.id in selected
-                        ToggleChip(
-                            label = ex.title(),
-                            selected = isSel,
-                            onClick = { selected = if (isSel) selected.filter { it != ex.id } else selected + ex.id }
-                        )
-                    }
                 }
             }
         },
@@ -690,6 +717,74 @@ fun ComplexEditorDialog(
                 if (name.isBlank() || selected.size < 2) showError = true
                 else onSave(name.trim(), description.trim().ifBlank { null }, selected)
             }) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
+    if (pickerOpen) {
+        ComplexPicker(allExercises, selected, replacing, onDismiss = { pickerOpen = false }) {
+            selected = it
+            pickerOpen = false
+        }
+    }
+}
+
+@Composable
+private fun ComplexPicker(
+    options: List<Exercise>,
+    selected: List<Long>,
+    replacing: Long?,
+    onDismiss: () -> Unit,
+    onApply: (List<Long>) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var added by remember { mutableStateOf(emptyList<Long>()) }
+    val available = remember(options, selected, query) {
+        options.filter { ex ->
+            ex.id !in selected && (ex.title().contains(query.trim(), ignoreCase = true) ||
+                ExerciseKinds.shortLabels(ExerciseKinds.display(ex)).contains(query.trim(), ignoreCase = true))
+        }.sortedByDescending { it.isFavorite }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (replacing == null) "Добавить упражнения" else "Заменить упражнение") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Название или вид") }, leadingIcon = { Icon(Icons.Default.Search, null) },
+                    singleLine = true
+                )
+                if (available.isEmpty()) {
+                    Text(if (query.isBlank()) "Все упражнения уже в комплексе." else "Ничего не найдено.")
+                }
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(available, key = { it.id }) { ex ->
+                        val checked = ex.id in added
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                if (replacing != null) onApply(selected.map { if (it == replacing) ex.id else it })
+                                else added = if (checked) added - ex.id else added + ex.id
+                            }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (replacing == null) Checkbox(checked = checked, onCheckedChange = null)
+                            Column(Modifier.weight(1f)) {
+                                Text(ex.styledTitle(), style = MaterialTheme.typography.bodyMedium)
+                                Text(ExerciseKinds.shortLabels(ExerciseKinds.display(ex)),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (replacing == null) {
+                Button(onClick = { onApply(selected + added) }, enabled = added.isNotEmpty()) {
+                    Text("Добавить · " + added.size)
+                }
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
     )

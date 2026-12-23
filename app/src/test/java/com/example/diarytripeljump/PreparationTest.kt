@@ -81,4 +81,26 @@ class PreparationTest {
         assertEquals(2L, PrepAnalysis.bestOther(listOf(s1, s2), s1)!!.competition.id)
         assertNull(PrepAnalysis.bestOther(listOf(s1), s1))
     }
+
+    @Test
+    fun independentPeriodsExcludeTheNextDayAndUnfinishedSessions() {
+        val rows = listOf(training(1, 0, 3), training(2, 1, 5), training(3, 2, 9))
+        val earlier = PrepAnalysis.period(t0, t0 + day, rows, emptyList(), emptyList())
+        val later = PrepAnalysis.period(t0 + day, t0 + 3 * day, rows, emptyList(), emptyList(), t0 + 2 * day)
+        assertEquals(1, earlier.trainings)
+        assertEquals(3, earlier.volume)
+        assertEquals(1, later.trainings)
+        assertEquals(5, later.volume)
+    }
+
+    @Test
+    fun compareStagesUsingOnlyValidAttempts() {
+        val event = comp(1, 1, "14.10,X,14.20", "Финал").copy(
+            hasQualification = true, qualificationDate = t0, qualificationAttemptsJson = "14.30,X"
+        )
+        val marks = event.datedAttempts(t0 + day)
+        assertEquals(3, marks.size)
+        assertEquals(14.30, marks.filter { it.qualification }.maxOf { it.value }, 1e-9)
+        assertEquals(14.20, marks.filterNot { it.qualification }.maxOf { it.value }, 1e-9)
+    }
 }
