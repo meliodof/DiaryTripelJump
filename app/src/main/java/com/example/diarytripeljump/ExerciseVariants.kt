@@ -181,5 +181,6 @@ fun ExerciseResultInput.withConfig(cfg: ExerciseConfig, exerciseId: Long = this.
     titleLayout = cfg.titleLayout,
     result = if (cfg.unit == ResultUnit.NONE) 0.0 else result,
     setResults = if (cfg.unit == ResultUnit.NONE) emptyList() else setResults,
+    strengthMode = strengthMode.takeIf { cfg.unit == ResultUnit.KG },
     isTimed = if (cfg.unit == ResultUnit.NONE) false else isTimed
 )

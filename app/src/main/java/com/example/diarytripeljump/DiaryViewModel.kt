@@ -38,6 +38,7 @@ data class ExerciseResultInput(
     /** Комментарии к отдельным подходам и попыткам, формат [AttemptNotes]; при правке тренировки переносятся. */
     val attemptNotes: String? = null,
     val category: String? = null,
+    val strengthMode: StrengthMode? = null,
     val sourceResultId: Long? = null
 )
 
@@ -774,6 +775,7 @@ class DiaryViewModel(
                         repsPerSetJson = input.repsPerSet?.joinToString(","),
                         isTimed = input.isTimed,
                         notes = input.notes?.trim()?.takeIf { it.isNotEmpty() },
+                        strengthMode = input.strengthMode.takeIf { input.unit == ResultUnit.KG && !input.isTimed },
                         attemptNotesJson = input.attemptNotes
                     )
                 )
@@ -985,6 +987,7 @@ class DiaryViewModel(
         jumpPhase: Double? = null,
         runUpSpeed: Double? = null,
         completed: Boolean? = false,
+        customName: String? = null,
         ratings: List<DailyWellbeing> = emptyList()
     ) {
         viewModelScope.launch {
@@ -998,6 +1001,7 @@ class DiaryViewModel(
                         intensity = intensity,
                         durationMinutes = durationMinutes,
                         notes = notes.trim(),
+                        customName = customName?.trim()?.ifBlank { null },
                         completed = completed,
                         isSkipped = false
                     )
@@ -1036,6 +1040,7 @@ class DiaryViewModel(
         /** Длительность от начала до окончания; null — время окончания не указано. */
         durationMinutes: Int? = null,
         completed: Boolean?,
+        customName: String? = null,
         ratings: List<DailyWellbeing> = emptyList()
     ) {
         viewModelScope.launch {
@@ -1045,8 +1050,9 @@ class DiaryViewModel(
                 persistRatings(ratings)
                 current.let { s ->
                     val newNotes = notes?.trim() ?: s.notes
-                    if (date != s.date || newNotes != s.notes || durationMinutes != s.durationMinutes || completed != s.completed) {
-                        repository.updateTrainingSession(s.copy(date = date, notes = newNotes, durationMinutes = durationMinutes, completed = completed))
+                    val name = if (customName == null) s.customName else customName.trim().ifBlank { null }
+                    if (name != s.customName || date != s.date || newNotes != s.notes || durationMinutes != s.durationMinutes || completed != s.completed) {
+                        repository.updateTrainingSession(s.copy(customName = name, date = date, notes = newNotes, durationMinutes = durationMinutes, completed = completed))
                     }
                 }
                 val oldResults = repository.getResultsForTraining(sessionId).first()

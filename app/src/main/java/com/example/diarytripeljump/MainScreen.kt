@@ -129,6 +129,7 @@ fun MainScreen(
         }
     }
     // кнопка «Новая тренировка» на главной сразу открывает окно на вкладке тренировок
+    var requestedStart by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
     var openNewTraining by remember { mutableStateOf(false) }
 
     // Новый рекорд празднуется один раз; первое обновление только запоминает текущие значения
@@ -232,6 +233,10 @@ fun MainScreen(
                             viewModel = viewModel,
                             onNavigate = onNavigate,
                             onOpenProfile = onOpenProfile,
+                            onOpenStart = { id ->
+                                requestedStart = id
+                                navController.navigateTopLevel(Routes.COMPETITIONS)
+                            },
                             onNewTraining = {
                                 openNewTraining = true
                                 navController.navigateTopLevel(Routes.TRAININGS)
@@ -247,7 +252,8 @@ fun MainScreen(
                         )
                     }
                     composable(Routes.COMPETITIONS) {
-                        CompetitionsScreen(viewModel = viewModel, onOpenProfile = onOpenProfile)
+                        CompetitionsScreen(viewModel = viewModel, onOpenProfile = onOpenProfile,
+                            requestedStart = requestedStart, onStartOpened = { requestedStart = null })
                     }
                     composable(Routes.RECORDS) {
                         ResultsScreen(viewModel = viewModel, onOpenProfile = onOpenProfile)

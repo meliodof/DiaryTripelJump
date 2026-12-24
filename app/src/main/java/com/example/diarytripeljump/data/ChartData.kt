@@ -182,17 +182,27 @@ object ChartData {
         exercises.forEach { r ->
             if (r.resultUnit == ResultUnit.NONE) return@forEach
             val name = r.exerciseName.trim()
-            val values = attemptsOf(r)
+            val mode = r.strengthMode?.takeIf { r.resultUnit == ResultUnit.KG && !r.isTimed }
+            val values = when (mode) {
+                StrengthMode.VOLUME -> listOfNotNull(r.volumeKg())
+                StrengthMode.MAXIMUM -> listOfNotNull(attemptsOf(r).filter { it.isFinite() }.maxOrNull())
+                null -> attemptsOf(r)
+            }
             if (name.isBlank() || values.isEmpty()) return@forEach
-            val key = "rec:" + RecordsEngine.exerciseRecordKey(
+            val key = mode?.prefix.orEmpty() + "rec:" + RecordsEngine.exerciseRecordKey(
                 name, r.isSingleLeg, r.legSide, r.resultUnit, r.inSpikes,
                 RecordsEngine.recordInventory(r.inventoryName, r.inventoryUnit, r.inventoryValue, r.resultUnit)
             )
             byKey.getOrPut(key) {
-                Builder(
-                    RecordsEngine.exerciseTitle(name, r.isSingleLeg, r.legSide, r.inSpikes, r.inventoryName, r.inventoryUnit, r.inventoryValue, r.resultUnit, r.titleLayout),
-                    r.resultUnit, SeriesGroup.EXERCISE, RecordsEngine.isLowerBetter(name, r.resultUnit)
-                )
+                val title = RecordsEngine.exerciseTitle(name, r.isSingleLeg, r.legSide, r.inSpikes,
+                    r.inventoryName, r.inventoryUnit, r.inventoryValue, r.resultUnit, r.titleLayout)
+                val suffix = when (mode) {
+                    StrengthMode.VOLUME -> " · объём"
+                    StrengthMode.MAXIMUM -> " · максимум"
+                    null -> ""
+                }
+                Builder(title + suffix, r.resultUnit, SeriesGroup.EXERCISE,
+                    mode == null && RecordsEngine.isLowerBetter(name, r.resultUnit))
             }.samples.add(SeriesSample(r.date, values))
         }
 

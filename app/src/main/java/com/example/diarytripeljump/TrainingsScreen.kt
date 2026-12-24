@@ -2,6 +2,8 @@ package com.example.diarytripeljump
 
 import com.example.diarytripeljump.data.blocksMove
 import com.example.diarytripeljump.data.TrainingPhase
+import com.example.diarytripeljump.data.StrengthMode
+import com.example.diarytripeljump.data.volumeKg
 import com.example.diarytripeljump.data.ExerciseKinds
 
 import com.example.diarytripeljump.data.inSessionOrder
@@ -70,16 +72,8 @@ import com.example.diarytripeljump.data.SetResults
 import com.example.diarytripeljump.data.formatRecordValue
 import androidx.compose.foundation.text.KeyboardOptions
 import kotlinx.coroutines.launch
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.geometry.Rect as GeoRect
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.diarytripeljump.ui.components.*
 
@@ -537,9 +531,10 @@ fun TrainingsScreen(
             existingInputs = emptyList(),
             dialogTitle = "Новая тренировка",
             onDismiss = { showAddTrainingDialog = false },
-            onConfirm = { date, exerciseInputs, notes, durationMinutes, completed, ratings ->
+            onConfirm = { date, exerciseInputs, notes, durationMinutes, completed, ratings, name ->
                 viewModel.addTrainingSession(
                     completed = completed,
+                    customName = name,
                     ratings = ratings,
                     date = date,
                     trainingType = TrainingType.STRENGTH,
@@ -585,13 +580,15 @@ fun TrainingsScreen(
             existingInputs = existingInputs,
             initialCompleted = session.completed,
             initialNotes = session.notes.orEmpty(),
+            initialName = session.customName.orEmpty(),
             initialDurationMinutes = session.durationMinutes?.takeIf { it > 0 || session.completed == true },
             dialogTitle = "Тренировка",
             allowExerciseReorder = true,
             onDismiss = { editingTrainingItem = null },
-            onConfirm = { date, exerciseInputs, notes, durationMinutes, completed, ratings ->
+            onConfirm = { date, exerciseInputs, notes, durationMinutes, completed, ratings, name ->
                 viewModel.updateTrainingSessionWithExercises(
                     completed = completed,
+                    customName = name,
                     ratings = ratings,
                     sessionId = session.id,
                     date = date,
@@ -672,6 +669,12 @@ private fun exerciseRowUi(exRes: ExerciseResult, exercisesList: List<Exercise>):
         detailLines = if (runUpLines != null) {
             runUpLines.mapIndexed { i, line -> "Попытка ${i + 1}: $line" }.ifEmpty { listOf("Попытки не заполнены") }
         } else buildList {
+            when (exRes.strengthMode) {
+                StrengthMode.VOLUME -> add(exRes.volumeKg()?.let { "Объём · " + formatRecordValue(it, ResultUnit.KG) }
+                    ?: "Объём · не все повторения заполнены")
+                StrengthMode.MAXIMUM -> add("На максимум")
+                null -> Unit
+            }
             if (repsPlan.isNotEmpty()) add("Подходы: ${SetResults.label(repsPlan, exRes.isTimed)}")
             if (exRes.resultUnit != ResultUnit.NONE) {
                 val lines = SetResults.cardLines(attempts, repsPlan, { formatRecordValue(it, exRes.resultUnit) }, exRes.isTimed)
@@ -711,6 +714,7 @@ private fun ExerciseResult.toEditorInput(): ExerciseResultInput {
         repsPerSet = SetResults.parseReps(repsPerSetJson),
         isTimed = isTimed,
         notes = notes,
+        strengthMode = strengthMode,
         attemptNotes = attemptNotesJson
     )
 }
@@ -868,7 +872,7 @@ private fun ExerciseResultDetailsDialog(
     }
 }
 
-/** Карточка тренировки: меню действий «⋮», превью первого упражнения, раскрытие списка. */
+/** Статус открывает действия с занятием, время — перенос, карандаш — редактор. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TrainingSessionCard(
@@ -891,7 +895,15 @@ fun TrainingSessionCard(
     val accent = if (isSkipped) cs.error else cs.primary
     val exerciseCount = trainingItem.exerciseResults.size
 
-    var isExpanded by remember { mutableStateOf(false) }
+    var isExpanded by rememberSaveable(session.id) { mutableStateOf(false) }
+    var statusOpen by remember(session.id) { mutableStateOf(false) }
+    val phase = when {
+        isSkipped -> TrainingPhase.MISSED
+        session.completed == true -> TrainingPhase.DONE
+        session.completed == false -> TrainingPhase.PLANNED
+        else -> TrainingPhase.ACTIVE
+    }
+    val canFinish = phase == TrainingPhase.ACTIVE && (session.durationMinutes ?: 0) <= 0
     // названия, лучшие результаты и подписи считаются один раз, а не при каждом появлении карточки на экране
     val rowsUi = remember(trainingItem.exerciseResults, exercisesList) {
         trainingItem.exerciseResults.inSessionOrder().map { exerciseRowUi(it, exercisesList) }
@@ -908,80 +920,61 @@ fun TrainingSessionCard(
                 .animateContentSize()
                 .padding(start = 16.dp, top = 8.dp, end = 4.dp, bottom = 12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+            val title = session.customName?.takeIf { it.isNotBlank() }
+                ?: rowsUi.firstOrNull()?.title?.takeIf { it.isNotBlank() }
+                ?: if (isSkipped) "Пропуск тренировки" else "Тренировка"
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Text(title, modifier = Modifier.weight(1f).clip(MaterialTheme.shapes.small)
+                    .clickable(onClickLabel = "Изменить тренировку", onClick = onEditClick)
+                    .padding(top = 10.dp, bottom = 6.dp, end = 8.dp),
+                    style = MaterialTheme.typography.titleMedium, color = cs.onSurface,
+                    maxLines = if (isExpanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                IconButton(onClick = onEditClick) {
+                    Icon(Icons.Default.Edit, "Изменить тренировку", tint = cs.primary, modifier = Modifier.size(22.dp))
+                }
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(end = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
-                IconBadge(
-                    icon = if (isSkipped) Icons.Default.Block else getTrainingTypeIcon(session.trainingType),
-                    tint = accent
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f).clickable(
-                    onClickLabel = when {
-                        exerciseCount == 0 -> "Изменить тренировку"
-                        isExpanded -> "Свернуть тренировку"
-                        else -> "Показать упражнения"
-                    }
-                ) { if (exerciseCount == 0) onEditClick() else isExpanded = !isExpanded }) {
-                    // Заголовок по содержанию: первые упражнения вместо одинакового «Тренировка»
-                    val names = remember(rowsUi) { rowsUi.filter { it.result.exerciseName.isNotBlank() }.map { it.title }.distinct() }
-                    Text(
-                        text = when {
-                            isSkipped && names.isEmpty() -> "Пропуск тренировки"
-                            names.isEmpty() -> "Тренировка"
-                            names.size <= 2 -> names.joinToString(", ")
-                            else -> names.take(2).joinToString(", ") + " +${names.size - 2}"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = cs.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (isSkipped && session.skipReason != null) {
-                        Text("Причина: ${session.skipReason}", style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant)
-                    } else {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically) {
-                            Row(
-                                modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                                    .clickable(onClickLabel = "Перенести тренировку", onClick = onMoveDate)
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Default.DateRange, null, tint = cs.primary, modifier = Modifier.size(16.dp))
-                                Text(timeText, style = MaterialTheme.typography.labelMedium, color = cs.primary)
-                            }
-                            Text("$exerciseCount ${pluralRu(exerciseCount, "упражнение", "упражнения", "упражнений")}",
-                                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                Row(Modifier.clip(MaterialTheme.shapes.small)
+                    .clickable(onClickLabel = "Перенести тренировку", onClick = onMoveDate)
+                    .heightIn(min = 48.dp).padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.DateRange, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(17.dp))
+                    Text(timeText, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                }
+                Box {
+                    Row(Modifier.clip(MaterialTheme.shapes.medium)
+                        .clickable(onClickLabel = "Действия с тренировкой") { statusOpen = true }
+                        .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.background(accent.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(phase.label, style = MaterialTheme.typography.labelMedium, color = accent)
+                            Icon(Icons.Default.ExpandMore, null, tint = accent, modifier = Modifier.size(16.dp))
                         }
                     }
-                }
-                OverflowMenu(
-                    actions = buildList {
-                        add(MenuAction("Перенести", Icons.Default.DateRange, onClick = onMoveDate))
-                        if (!isSkipped) add(MenuAction("Отметить пропуск", Icons.Default.Block, onClick = { onMark(false, true) }))
-                        if (explicitlySkipped) add(MenuAction("Снять пропуск", Icons.Default.Undo, onClick = { onMark(false, false) }))
-                        add(MenuAction("Удалить", Icons.Default.DeleteOutline, destructive = true, onClick = onDeleteClick))
+                    DropdownMenu(expanded = statusOpen, onDismissRequest = { statusOpen = false }) {
+                        DropdownMenuItem(text = { Text("Перенести") }, onClick = { statusOpen = false; onMoveDate() })
+                        if (!isSkipped) DropdownMenuItem(text = { Text("Отметить пропуск") },
+                            onClick = { statusOpen = false; onMark(false, true) })
+                        if (explicitlySkipped) DropdownMenuItem(text = { Text("Снять пропуск") },
+                            onClick = { statusOpen = false; onMark(false, false) })
+                        DropdownMenuItem(text = { Text("Удалить тренировку", color = cs.error) },
+                            onClick = { statusOpen = false; onDeleteClick() })
                     }
-                )
-            }
-
-            Text(when {
-                isSkipped -> TrainingPhase.MISSED.label
-                session.completed == true -> TrainingPhase.DONE.label
-                session.completed == false -> TrainingPhase.PLANNED.label
-                else -> TrainingPhase.ACTIVE.label
-            }, style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onEditClick) { Text("Изменить") }
-                if (!isSkipped && session.completed == null && (session.durationMinutes ?: 0) <= 0) {
-                    TextButton(onClick = { onMark(true, false) }) { Text("Завершить") }
                 }
             }
-
+            if (canFinish) {
+                FilledTonalButton(onClick = { onMark(true, false) }, modifier = Modifier.fillMaxWidth().padding(end = 12.dp)) {
+                    Text("Завершить")
+                }
+            }
+            if (isSkipped && !session.skipReason.isNullOrBlank()) {
+                Text("Причина: " + session.skipReason, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
             if (!isSkipped && !session.notes.isNullOrBlank()) {
                 NoteLine(text = session.notes, modifier = Modifier.padding(end = 12.dp, top = 6.dp))
             }
@@ -993,6 +986,16 @@ fun TrainingSessionCard(
                 ) {
                     HorizontalDivider(color = cs.outlineVariant)
 
+                    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                        .clickable { isExpanded = !isExpanded }.heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (isExpanded) "Свернуть упражнения" else "Показать упражнения",
+                            Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = cs.primary)
+                        Text(exerciseCount.toString(), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                        Icon(if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                    }
                     if (isExpanded) ExerciseColorLegend(editor = false)
                     PositionGroup {
                         exercisesToRender.forEachIndexed { index, row ->
@@ -1046,23 +1049,6 @@ fun TrainingSessionCard(
                             }
                         }
                     }
-
-                    if (exerciseCount > 0) {
-                        TextButton(
-                            onClick = { isExpanded = !isExpanded },
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                        ) {
-                            Text(
-                                text = if (isExpanded) "Свернуть" else "Показать упражнения",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            Icon(
-                                imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -1111,6 +1097,7 @@ fun AddTrainingDialog(
     /** Заметка к тренировке в целом. */
     initialCompleted: Boolean? = false,
     initialNotes: String = "",
+    initialName: String = "",
     /** Длительность сохранённой тренировки; null — окончание не указано. */
     initialDurationMinutes: Int? = null,
     dialogTitle: String = "Новая тренировка",
@@ -1123,7 +1110,8 @@ fun AddTrainingDialog(
         notes: String,
         durationMinutes: Int?,
         completed: Boolean?,
-        ratings: List<DailyWellbeing>
+        ratings: List<DailyWellbeing>,
+        name: String
     ) -> Unit,
     onSaveExercise: (ExerciseConfig) -> Unit,
     onUpdateExercise: (Exercise, ExerciseConfig) -> Unit = { _, _ -> },
@@ -1152,7 +1140,7 @@ fun AddTrainingDialog(
             !(keepInitialTime && it.training.date == initialDate) }
             .sortedBy { it.training.date }
             .flatMap { it.exerciseResults.sortedBy { result -> result.id } }
-            .associateBy { it.toEditorInput().variantKey() to it.resultUnit }
+            .associateBy { Triple(it.toEditorInput().variantKey(), it.resultUnit, it.strengthMode) }
     }
     val startOptions = remember(startOfDay(trainingDate)) { suggestedStarts(trainingDate) }
     var pickingDate by remember { mutableStateOf(false) }
@@ -1175,13 +1163,13 @@ fun AddTrainingDialog(
     var addedExerciseInputs by remember { mutableStateOf(existingInputs) }
     // Сохраняем старую ручную отметку только при неизменном расписании.
     val completed = initialCompleted == true && initialDate == trainingDate && durationMinutes == initialDurationMinutes
+    var trainingName by rememberSaveable(initialName) { mutableStateOf(initialName) }
+    var namesOpen by remember { mutableStateOf(false) }
+    val savedNames = remember(history) {
+        history.sortedByDescending { it.training.date }.mapNotNull { it.training.customName?.trim()?.takeIf(String::isNotEmpty) }
+            .distinctBy { it.lowercase() }
+    }
     var trainingNotes by remember { mutableStateOf(initialNotes) }
-    var draggingExerciseIndex by remember { mutableIntStateOf(-1) }
-    var draggingExerciseCenterY by remember { mutableFloatStateOf(0f) }
-    // При перестановке индекс меняется, поэтому координаты регистрируются по идентификатору карточки.
-    val exerciseCardBounds = remember { mutableMapOf<Any, Pair<Int, GeoRect>>() }
-    val exerciseDragHaptics = LocalHapticFeedback.current
-
     // Deletion & Save Confirmation States
     var itemToDeleteIndex by remember { mutableStateOf<Int?>(null) }
     var showSaveConfirmDialog by remember { mutableStateOf(false) }
@@ -1202,6 +1190,32 @@ fun AddTrainingDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Box(Modifier.fillMaxWidth().coachTarget("training.name")) {
+                    OutlinedTextField(
+                        value = trainingName,
+                        onValueChange = { trainingName = it.replace('\n', ' ') },
+                        modifier = Modifier.fillMaxWidth(), maxLines = 3,
+                        label = { Text("Название тренировки") },
+                        supportingText = if (trainingName.isBlank()) {
+                            { Text(addedExerciseInputs.firstOrNull()?.title()?.let { "Автоматически · " + it }
+                                ?: "Можно оставить пустым. Подставится первое упражнение.") }
+                        } else null,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        trailingIcon = {
+                            if (savedNames.isNotEmpty()) IconButton(onClick = { namesOpen = true }) {
+                                Icon(Icons.Default.ExpandMore, "Выбрать прежнее название")
+                            }
+                        }
+                    )
+                    DropdownMenu(expanded = namesOpen, onDismissRequest = { namesOpen = false },
+                        modifier = Modifier.heightIn(max = 320.dp)) {
+                        DropdownMenuItem(text = { Text("По первому упражнению") },
+                            onClick = { trainingName = ""; namesOpen = false })
+                        savedNames.forEach { name ->
+                            DropdownMenuItem(text = { Text(name) }, onClick = { trainingName = name; namesOpen = false })
+                        }
+                    }
+                }
                 Column(modifier = Modifier.coachTarget("training.date"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     DateField(label = "Дата тренировки", millis = trainingDate, onClick = { pickingDate = true }, modifier = Modifier.fillMaxWidth())
                     if (durationMinutes == null) {
@@ -1293,10 +1307,6 @@ fun AddTrainingDialog(
                     PositionGroup {
                         addedExerciseInputs.forEachIndexed { index, input ->
                             key(input.sourceResultId ?: input.variantKey()) {
-                                val token = remember { Any() }
-                                DisposableEffect(token) {
-                                    onDispose { exerciseCardBounds.remove(token) }
-                                }
                                 val currentIndex by rememberUpdatedState(index)
                                 val reorderLatest by rememberUpdatedState<(Int, Int) -> Unit> { from, to ->
                                     val reordered = addedExerciseInputs.toMutableList()
@@ -1305,42 +1315,16 @@ fun AddTrainingDialog(
                                         addedExerciseInputs = reordered
                                     }
                                 }
-                                val dragModifier = Modifier.pointerInput(Unit) {
-                                    detectDragGesturesAfterLongPress(
-                                        onDragStart = {
-                                            draggingExerciseIndex = currentIndex
-                                            draggingExerciseCenterY = exerciseCardBounds[token]?.second?.center?.y ?: 0f
-                                            exerciseDragHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        },
-                                        onDrag = { change, delta ->
-                                            change.consume()
-                                            draggingExerciseCenterY += delta.y
-                                            val from = draggingExerciseIndex
-                                            val to = exerciseCardBounds.values.firstOrNull { (candidate, bounds) ->
-                                                candidate != from && bounds.height > 0 && draggingExerciseCenterY in bounds.top..bounds.bottom
-                                            }?.first
-                                            if (from >= 0 && to != null) {
-                                                reorderLatest(from, to)
-                                                draggingExerciseIndex = to
-                                            }
-                                        },
-                                        onDragEnd = { draggingExerciseIndex = -1 },
-                                        onDragCancel = { draggingExerciseIndex = -1 }
-                                    )
-                                }
                                 ExerciseResultEditorCard(
                                     input = input,
                                     number = index + 1,
                                     categoryName = input.category ?: exercisesList.firstOrNull { it.id == input.exerciseId }?.categoryName,
-                                    previous = previousByVariant[input.variantKey() to input.unit],
+                                    previous = previousByVariant[Triple(input.variantKey(), input.unit, input.strengthMode)],
                                     exerciseCount = addedExerciseInputs.size,
                                     onMove = { target -> reorderLatest(currentIndex, target) },
                                     allowReorder = allowExerciseReorder && addedExerciseInputs.size > 1,
                                     startCollapsed = keepInitialTime,
-                                    dragModifier = dragModifier,
-                                    modifier = Modifier.positionTarget(index)
-                                        .onGloballyPositioned { exerciseCardBounds[token] = index to it.boundsInRoot() }
-                                        .alpha(if (draggingExerciseIndex == index) 0.55f else 1f),
+                                    modifier = Modifier.positionTarget(index),
                                     onUpdate = { updated ->
                                         addedExerciseInputs = addedExerciseInputs.mapIndexed { i, item ->
                                             if (i == currentIndex) updated else item
@@ -1371,7 +1355,7 @@ fun AddTrainingDialog(
                         if (addedExerciseInputs.isNotEmpty()) {
                             showSaveConfirmDialog = true
                         } else {
-                            onConfirm(trainingDate, addedExerciseInputs, trainingNotes, durationMinutes, if (trainingDate > System.currentTimeMillis()) false else completed, wellbeingDraft.forDates(listOf(startOfDay(trainingDate))))
+                            onConfirm(trainingDate, addedExerciseInputs, trainingNotes, durationMinutes, if (trainingDate > System.currentTimeMillis()) false else completed, wellbeingDraft.forDates(listOf(startOfDay(trainingDate))), trainingName)
                         }
                     }
                 ) {
@@ -1557,7 +1541,7 @@ fun AddTrainingDialog(
                 Button(
                     onClick = {
                         showSaveConfirmDialog = false
-                        onConfirm(trainingDate, addedExerciseInputs, trainingNotes, durationMinutes, if (trainingDate > System.currentTimeMillis()) false else completed, wellbeingDraft.forDates(listOf(startOfDay(trainingDate))))
+                        onConfirm(trainingDate, addedExerciseInputs, trainingNotes, durationMinutes, if (trainingDate > System.currentTimeMillis()) false else completed, wellbeingDraft.forDates(listOf(startOfDay(trainingDate))), trainingName)
                     }
                 ) {
                     Text("Да, сохранить")
@@ -1736,7 +1720,6 @@ fun ExerciseResultEditorCard(
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
     allowReorder: Boolean = false,
-    dragModifier: Modifier = Modifier,
     startCollapsed: Boolean = false,
     showRemoveAction: Boolean = true,
     number: Int? = null,
@@ -1794,7 +1777,8 @@ fun ExerciseResultEditorCard(
         onUpdate(
             input.copy(
                 result = best, sets = setsVal, reps = repsVal, setResults = newSetResults,
-                repsPerSet = if (variedReps) repsPlan() else null, isTimed = timed
+                repsPerSet = if (variedReps) repsPlan() else null, isTimed = timed,
+                strengthMode = input.strengthMode.takeUnless { timed }
             )
         )
     }
@@ -1830,7 +1814,6 @@ fun ExerciseResultEditorCard(
                     }
                     Column(
                         modifier = Modifier.weight(1f)
-                            .then(if (allowReorder) dragModifier else Modifier)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(onClickLabel = if (hasResults) "Ввести результаты" else "Показать или скрыть параметры") {
                                 when {
@@ -1842,7 +1825,7 @@ fun ExerciseResultEditorCard(
                             .padding(vertical = 8.dp)
                             .semantics {
                                 if (allowReorder) {
-                                    contentDescription = exerciseTitle.text + ". Для перемещения удерживайте название или нажмите на номер"
+                                    contentDescription = exerciseTitle.text + ". Для перемещения удерживайте карточку или нажмите на номер"
                                 }
                             }
                     ) {
@@ -1861,6 +1844,25 @@ fun ExerciseResultEditorCard(
                 )
             }
 
+            if (expanded && input.unit == ResultUnit.KG && !input.isTimed) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Цель работы с весом", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StrengthMode.entries.forEach { mode ->
+                            ToggleChip(mode.label, input.strengthMode == mode, {
+                                onUpdate(input.copy(strengthMode = mode.takeUnless { it == input.strengthMode }))
+                            })
+                        }
+                    }
+                    when (input.strengthMode) {
+                        StrengthMode.VOLUME -> Text("Объём — сумма весов всех повторений. Заполните каждый подход.",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        StrengthMode.MAXIMUM -> Text("Учитывается самый большой поднятый вес.",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        null -> Unit
+                    }
+                }
+            }
             if (expanded && previous != null) {
                 val plan = SetResults.repsBySet(previous.sets, previous.reps, previous.repsPerSetJson)
                 val label = listOfNotNull(
@@ -1909,7 +1911,7 @@ fun ExerciseResultEditorCard(
                     input.runUp != null -> "Разбег: ${input.runUp.size} ${pluralRu(input.runUp.size, "попытка", "попытки", "попыток")}"
                     else -> "Подходы и повторения не указаны"
                 }
-                Text(summary, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                Text(listOfNotNull(input.strengthMode?.label, summary).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                     modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Раскрыть параметры") { expanded = true }
                         .padding(vertical = 6.dp))
             } else {
@@ -2108,6 +2110,11 @@ fun ExerciseResultEditorCard(
             initialResults = input.setResults,
             onDismiss = { showPerSetDialog = false },
             onConfirm = { newResults ->
+                if (input.strengthMode == StrengthMode.VOLUME) {
+                    val plan = repsPlan()
+                    setsStr = plan.size.toString()
+                    if (!variedReps) repsStr = plan.first().toString()
+                }
                 calculateAndEmit(newResults)
                 showPerSetDialog = false
             }
@@ -2643,10 +2650,10 @@ private fun ExerciseColorLegend(editor: Boolean) {
                     Text(name, style = MaterialTheme.typography.bodySmall)
                 }
             }
-            Text("Нажмите номер и выберите новое место или перетащите номер на другую карточку.",
+            Text("Удерживайте карточку и перетащите её или нажмите номер для выбора места.",
                 style = MaterialTheme.typography.bodySmall)
             Text(if (editor)
-                "Нажмите название для ввода результатов или настройки подходов. «Параметры» раскрывают карточку. Для перемещения можно также удержать название и перетащить его."
+                "Нажмите название для ввода результатов или настройки подходов. «Параметры» раскрывают карточку."
             else "Нажмите на карточку для просмотра результатов. Карандаш открывает редактор, корзина убирает упражнение после подтверждения.",
                 style = MaterialTheme.typography.bodySmall)
         }

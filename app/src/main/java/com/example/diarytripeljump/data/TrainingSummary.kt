@@ -14,13 +14,13 @@ fun trainingSummary(rows: List<TrainingWithExercises>, from: Long, until: Long):
     val entries = done.flatMap { row -> row.exerciseResults.map { row.training.id to it } }
     val durations = done.mapNotNull { it.training.durationMinutes?.takeIf { minutes -> minutes > 0 } }
     val frequencies = entries.groupBy { (_, e) ->
-        RecordsEngine.variantKey(e.exerciseName, e.isSingleLeg, e.legSide, e.inSpikes,
+        e.strengthMode?.prefix.orEmpty() + RecordsEngine.variantKey(e.exerciseName, e.isSingleLeg, e.legSide, e.inSpikes,
             e.inventoryName, e.inventoryUnit, e.inventoryValue, e.resultUnit) + "|" + e.resultUnit.name
     }.map { (key, group) ->
         val e = group.first().second
         ExerciseFrequency(
             RecordsEngine.exerciseTitle(e.exerciseName, e.isSingleLeg, e.legSide, e.inSpikes,
-                e.inventoryName, e.inventoryUnit, e.inventoryValue, e.resultUnit, e.titleLayout),
+                e.inventoryName, e.inventoryUnit, e.inventoryValue, e.resultUnit, e.titleLayout) + e.strengthMode?.let { " · " + it.label }.orEmpty(),
             group.size, group.map { it.first }.distinct().size,
             group.sumOf { (it.second.sets ?: 0).coerceAtLeast(0).toLong() },
             group.map { it.first }.distinct().map { it to byId.getValue(it) }.sortedByDescending { it.second }, key

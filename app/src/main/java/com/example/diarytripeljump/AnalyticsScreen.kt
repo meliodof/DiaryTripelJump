@@ -1,5 +1,7 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.data.isVolumeSeries
+
 import com.example.diarytripeljump.ui.components.ExpandableTextField
 import com.example.diarytripeljump.ui.components.PositionGroup
 import com.example.diarytripeljump.ui.components.PositionHandle
@@ -594,6 +596,7 @@ private fun ChartCard(
                                 }
                                 Text(
                                     if (series.group == SeriesGroup.WELLBEING) "Дней с оценкой · " + series.samples.size
+                                    else if (series.id.isVolumeSeries() || series.id.startsWith("maximum:")) "Занятий · " + series.samples.size
                                     else listOfNotNull(series.last?.let { "последний ${ChartData.formatTrim(it, ChartData.maxDecimals(series.unit))} ${series.unit}" }, "${series.attempts} попыток").joinToString(" · "),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant
@@ -635,7 +638,7 @@ private fun SummaryLine(plot: Plot, unitOverride: String?) {
         Text("${ChartData.formatTrim(s.last, dec)} $unit", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
         if (s.improved != null) {
             val good = s.improved
-            val color = if (good) Color(0xFF1F9D61) else cs.error
+            val color = if (plot.series.id.isVolumeSeries()) cs.onSurfaceVariant else if (good) Color(0xFF1F9D61) else cs.error
             val sign = if (s.change > 0) "+" else "−"
             val pct = s.changePercent?.let { " (${if (it > 0) "+" else "−"}${ChartData.formatTrim(abs(it), 1)} %)" } ?: ""
             Surface(shape = RoundedCornerShape(8.dp), color = color.copy(alpha = 0.14f), modifier = Modifier.padding(bottom = 4.dp)) {
@@ -690,7 +693,7 @@ private fun FullscreenChart(title: String, plots: List<Plot>, unitOverride: Stri
                             Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(plot.color))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                plot.series.title + (s?.let { " · лучший ${ChartData.formatTrim(it.best, dec)} $unit · средний ${ChartData.formatTrim(it.average, dec)} $unit" } ?: ""),
+                                plot.series.title + (s?.let { " · максимум ${ChartData.formatTrim(it.best, dec)} $unit · средний ${ChartData.formatTrim(it.average, dec)} $unit" } ?: ""),
                                 style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant
                             )
                         }
@@ -1168,6 +1171,7 @@ private fun SeriesPicker(
                     Text(s.title, style = MaterialTheme.typography.bodyMedium, color = if (selected) cs.onPrimaryContainer else cs.onSurface)
                     Text(
                         if (s.group == SeriesGroup.WELLBEING) "Самочувствие · дней с оценкой " + s.samples.size
+                        else if (s.id.isVolumeSeries() || s.id.startsWith("maximum:")) "Занятий · " + s.samples.size
                         else "${s.group.label} · ${s.samples.size} дней · ${s.attempts} попыток",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant

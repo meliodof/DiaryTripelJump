@@ -82,6 +82,7 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
     val shots = remember(trainings, competitions) { runUpShots(trainings, competitions) }
     val sessions = remember(shots) { RunUpTarget.sessions(shots) }
     var scope by remember { mutableStateOf<RunUpScope>(RunUpScope.Last) }
+    var chooseStart by remember { mutableStateOf(false) }
     var choosingSession by remember { mutableStateOf(false) }
     var pickingFrom by remember { mutableStateOf(false) }
     var periodFrom by remember { mutableStateOf<Long?>(null) }
@@ -111,7 +112,9 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
             item(key = "scope") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     ToggleChip("Последняя", scope == RunUpScope.Last, { scope = RunUpScope.Last })
-                    ToggleChip("Тренировка…", scope is RunUpScope.Session, { choosingSession = true })
+                    val selectedId = (scope as? RunUpScope.Session)?.id
+                    ToggleChip("Тренировка…", selectedId?.startsWith("t:") == true, { chooseStart = false; choosingSession = true })
+                    ToggleChip("Соревнование…", selectedId?.startsWith("c:") == true, { chooseStart = true; choosingSession = true })
                     ToggleChip("Месяц", scope == RunUpScope.Days(30), { scope = RunUpScope.Days(30) })
                     ToggleChip("3 месяца", scope == RunUpScope.Days(91), { scope = RunUpScope.Days(91) })
                     ToggleChip("Всё время", scope == RunUpScope.All, { scope = RunUpScope.All })
@@ -203,10 +206,14 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
     if (choosingSession) {
         AlertDialog(
             onDismissRequest = { choosingSession = false },
-            title = { Text("Тренировка или старт") },
+            title = { Text(if (chooseStart) "Выберите соревнование" else "Выберите тренировку") },
             text = {
                 LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
-                    items(sessions, key = { it.id }) { s ->
+                    val filtered = sessions.filter { it.competition == chooseStart }
+                    if (filtered.isEmpty()) item {
+                        Text(if (chooseStart) "Нет соревнований с отметками на бруске." else "Нет тренировок с отметками на бруске.")
+                    }
+                    items(filtered, key = { it.id }) { s ->
                         Column(modifier = Modifier.fillMaxWidth().clickable { scope = RunUpScope.Session(s.id); choosingSession = false }.padding(vertical = 10.dp)) {
                             Text(s.label, style = MaterialTheme.typography.bodyLarge, fontWeight = if (s.competition) FontWeight.Medium else FontWeight.Normal)
                             Text("${s.shots} ${pluralRu(s.shots, "попытка", "попытки", "попыток")} с отметкой", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)

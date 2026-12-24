@@ -26,6 +26,30 @@ class PreparationTest {
     )
 
     @Test
+    fun comparisonKeepsTrainingAndCompetitionJumpsSeparate() {
+        val training = AnalyticsSeries("rec:full", TripleJump.FULL, "м", SeriesGroup.EXERCISE, false,
+            listOf(SeriesSample(t0, listOf(14.30)), SeriesSample(t0 + 5 * day, listOf(13.72))))
+        val start = AnalyticsSeries("start:tj", TripleJump.CATEGORY, "м", SeriesGroup.START, false,
+            listOf(SeriesSample(t0, listOf(13.80, 14.11))))
+        fun manual(name: String, value: Double) = start.copy(
+            id = "rec:" + RecordsEngine.manualRecordKey(name, false, true, ResultUnit.M, false, null, null),
+            samples = listOf(SeriesSample(t0 + 5 * day, listOf(value))))
+        val series = PrepAnalysis.comparisonSeries(listOf(training, start,
+            manual(TripleJump.CATEGORY, 14.20), manual("Двойной тройной", 16.80)))
+        assertEquals(2, series.size)
+        val competition = series.single { it.group == SeriesGroup.START }
+        assertEquals("Соревнования", PrepAnalysis.jumpSource(competition))
+        assertEquals("Тренировки", PrepAnalysis.jumpSource(training))
+        assertNull(PrepAnalysis.jumpSource(training.copy(title = "Двойной тройной")))
+        assertEquals(14.11, PrepAnalysis.bestInPeriod(competition, t0, t0 + day)!!, 1e-9)
+        assertEquals(14.30, PrepAnalysis.bestInPeriod(training, t0, t0 + day)!!, 1e-9)
+        assertNull(PrepAnalysis.bestInPeriod(competition, t0 + day, t0 + 5 * day))
+        val stats = PrepAnalysis.period(t0, t0 + 6 * day, emptyList(), emptyList(), series)
+        assertEquals(2, stats.metrics.size)
+        assertEquals(14.20, stats.metrics.single { it.id == competition.id }.best, 1e-9)
+    }
+
+    @Test
     fun starts_withBestAttempt_newestFirst() {
         val list = PrepAnalysis.starts(
             listOf(comp(1, 0, "13,10; X; 13,42", "Весна"), comp(2, 30, "13,80", "Лето"), comp(3, 400, "14,0", "Будущее")),

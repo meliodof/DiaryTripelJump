@@ -141,7 +141,8 @@ data class TrainingSession(
     val notes: String? = null,
     val isSkipped: Boolean = false,
     val skipReason: String? = null,
-    val completed: Boolean? = null
+    val completed: Boolean? = null,
+    val customName: String? = null
 )
 
 enum class TrainingType {
@@ -231,7 +232,8 @@ data class ExerciseResult(
     val isTimed: Boolean = false,
     // Комментарии к отдельным подходам (попыткам), формат [AttemptNotes]
     val attemptNotesJson: String? = null,
-    val sessionPosition: Int? = null
+    val sessionPosition: Int? = null,
+    val strengthMode: StrengthMode? = null
 )
 
 fun List<ExerciseResult>.inSessionOrder() = sortedWith(compareBy<ExerciseResult> { it.sessionPosition ?: Int.MAX_VALUE }.thenBy { it.id })

@@ -317,4 +317,23 @@ class MigrationTest {
         }
         db.close()
     }
+
+    @Test fun migrate33To34PreservesUnclassifiedWork() {
+        helper.createDatabase(dbName, 33).apply {
+            execSQL("INSERT INTO training_sessions(id,date,trainingType,isSkipped) VALUES (1,100,'STRENGTH',0)")
+            execSQL("""INSERT INTO exercise_results
+                (exerciseId,exerciseName,trainingSessionId,date,result,resultUnit,stage,isSingleLeg,inSpikes,isTimed)
+                VALUES (1,'Рывок',1,100,60,'KG','MAIN',0,0,0)""")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(dbName, 34, true, *TripleJumpDatabase.ALL_MIGRATIONS)
+        db.query("""SELECT t.customName, r.strengthMode, r.result FROM training_sessions t
+            JOIN exercise_results r ON t.id = r.trainingSessionId""").use {
+            assertTrue(it.moveToFirst())
+            assertTrue(it.isNull(0))
+            assertTrue(it.isNull(1))
+            assertEquals(60.0, it.getDouble(2), 1e-9)
+        }
+        db.close()
+    }
 }

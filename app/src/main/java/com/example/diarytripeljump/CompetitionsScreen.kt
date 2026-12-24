@@ -48,6 +48,8 @@ import com.example.diarytripeljump.ui.theme.extraColors
 fun CompetitionsScreen(
     modifier: Modifier = Modifier,
     viewModel: DiaryViewModel,
+    requestedStart: Long? = null,
+    onStartOpened: () -> Unit = {},
     onOpenProfile: () -> Unit = {}
 ) {
     val confirm = LocalConfirm.current
@@ -78,6 +80,15 @@ fun CompetitionsScreen(
     }
 
     val listState = rememberLazyListState()
+    LaunchedEffect(requestedStart, competitionsList, todayStart) {
+        val id = requestedStart ?: return@LaunchedEffect
+        val event = competitionsList.find { it.id == id } ?: return@LaunchedEffect
+        val tabs = listOf(upcomingList, currentList, pastList)
+        selectedTab = tabs.indexOfFirst { rows -> rows.any { it.id == id } }.coerceAtLeast(0)
+        listState.requestScrollToItem(1 + tabs[selectedTab].indexOfFirst { it.id == id })
+        editingCompetition = event
+        onStartOpened()
+    }
     val fabExpanded by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
 
     AppScreenScaffold(

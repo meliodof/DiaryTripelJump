@@ -29,7 +29,7 @@ data class PrepMetric(
     val changePercent: Double? get() = if (start != 0.0) change / abs(start) * 100 else null
     /** Изменение к лучшему (для бега на время лучше меньше); null — без изменений. */
     val improved: Boolean? get() = when {
-        abs(change) < 1e-9 -> null
+        id.isVolumeSeries() || abs(change) < 1e-9 -> null
         lowerIsBetter -> change < 0
         else -> change > 0
     }
@@ -83,6 +83,33 @@ data class PeriodStats(
 data class PrepDifference(val title: String, val percent: Double, val text: String, val favoursBetter: Boolean)
 
 object PrepAnalysis {
+    const val COMPETITION_JUMP = "start:tj"
+
+    /** В один ряд входят только зачётные попытки классического тройного на стартах и его ручные записи. */
+    fun comparisonSeries(series: List<AnalyticsSeries>): List<AnalyticsSeries> {
+        val jumpIds = setOf(false, true).map { spikes ->
+            "rec:" + RecordsEngine.manualRecordKey(TripleJump.CATEGORY, false, true, ResultUnit.M, false, null, null, spikes)
+        }
+        val starts = series.filter { it.group == SeriesGroup.START && it.unit == "м" &&
+            (it.id == COMPETITION_JUMP || it.id in jumpIds) }
+            .flatMap { it.samples }.sortedBy { it.date }
+        return buildList {
+            if (starts.isNotEmpty()) add(AnalyticsSeries(COMPETITION_JUMP, TripleJump.CATEGORY,
+                "м", SeriesGroup.START, false, starts))
+            addAll(series.filter { it.group == SeriesGroup.EXERCISE ||
+                it.group == SeriesGroup.RUN_UP || it.group == SeriesGroup.BODY })
+        }.sortedBy { it.title }
+    }
+
+    fun jumpSource(metric: AnalyticsSeries): String? = when {
+        metric.id == COMPETITION_JUMP -> "Соревнования"
+        metric.group == SeriesGroup.EXERCISE && metric.unit == "м" &&
+            metric.title.removeSuffix(RecordsEngine.spikesSuffix(true)).let {
+                TripleJump.isClassicTrainingExercise(it) || TripleJump.isExercise(it)
+            } -> "Тренировки"
+        else -> null
+    }
+
     private const val DAY = 86_400_000L
     const val DEFAULT_WEEKS = 6
     val WEEK_OPTIONS = listOf(4, 6, 8, 12)
@@ -147,9 +174,12 @@ object PrepAnalysis {
         val shots = runUpShots(done, competitions.filter {
             it.status != CompetitionStatus.CANCELLED && it.status != CompetitionStatus.SKIPPED
         }).filter { it.date in from until to && it.date <= now }
-        val metrics = series.filter { it.group != SeriesGroup.WELLBEING && it.group != SeriesGroup.START && it.group != SeriesGroup.TRAINING }.mapNotNull { s ->
+        val metrics = series.filter {
+            it.id == COMPETITION_JUMP || it.group == SeriesGroup.EXERCISE ||
+                it.group == SeriesGroup.RUN_UP || it.group == SeriesGroup.BODY
+        }.mapNotNull { s ->
             val samples = s.samples.filter { it.date in from until to && it.values.isNotEmpty() }
-            fun best(list: List<SeriesSample>) = list.flatMap { it.values }.let { v -> if (v.isEmpty()) null else if (s.lowerIsBetter) v.min() else v.max() }
+            fun best(list: List<SeriesSample>) = aggregatePeriod(s, list)
             val first = best(samples.filter { it.date < from + part }) ?: return@mapNotNull null
             val last = best(samples.filter { it.date >= to - part }) ?: return@mapNotNull null
             PrepMetric(s.id, s.title, s.unit, s.lowerIsBetter, first, last, best(samples)!!, samples.size)
@@ -168,9 +198,16 @@ object PrepAnalysis {
     }
 
     fun bestInPeriod(series: AnalyticsSeries, from: Long, to: Long): Double? {
-        val values = series.samples.asSequence().filter { it.date in from until to }
-            .flatMap { it.values.asSequence() }
-        return if (series.lowerIsBetter) values.minOrNull() else values.maxOrNull()
+        return aggregatePeriod(series, series.samples.filter { it.date in from until to })
+    }
+
+    private fun aggregatePeriod(series: AnalyticsSeries, samples: List<SeriesSample>): Double? {
+        val values = samples.asSequence().flatMap { it.values.asSequence() }
+        return when {
+            series.id.isVolumeSeries() -> values.sum().takeIf { it > 0 }
+            series.lowerIsBetter -> values.minOrNull()
+            else -> values.maxOrNull()
+        }
     }
 
     /** Лучший старт среди [all], кроме [except]: с ним по умолчанию сравнивается выбранный. */
@@ -203,7 +240,7 @@ object PrepAnalysis {
                 ma.title, p,
                 "Перед $na ${ma.title.lowercase()} — ${fmt(ma.end)} ${ma.unit}, перед $nb — ${fmt(mb.end)} ${mb.unit}: " +
                     "на ${abs(p).roundToInt()} % $word.",
-                favoursBetter = aIsBetterLevel == aBetter
+                favoursBetter = !ma.id.isVolumeSeries() && aIsBetterLevel == aBetter
             )
         }
         fun load(title: String, va: Double, vb: Double, unit: String, moreIsGood: Boolean?) {

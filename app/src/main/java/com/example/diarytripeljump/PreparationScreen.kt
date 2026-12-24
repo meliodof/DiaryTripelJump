@@ -4,6 +4,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import com.example.diarytripeljump.data.SeriesGroup
+import com.example.diarytripeljump.data.baseExerciseId
+import com.example.diarytripeljump.data.isVolumeSeries
 import com.example.diarytripeljump.data.startOfDay
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.ExpandLess
@@ -122,8 +124,7 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val available = remember(series) {
-        series.filter { it.group == SeriesGroup.EXERCISE || it.group == SeriesGroup.RUN_UP || it.group == SeriesGroup.BODY }
-            .sortedBy { it.title }
+        PrepAnalysis.comparisonSeries(series)
     }
     val metrics = remember(available, metricIds) {
         val byId = available.associateBy { it.id }
@@ -160,13 +161,15 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
     if (choosing) SelectionDialog("Соревнования", starts, selected, ::startLabel,
         { choosing = false }) { list -> ids = list.map { it.competition.id }; choosing = false }
     if (choosingMetrics) SelectionDialog("Показатели", available, shownMetrics,
-        { it.title + " · " + it.unit }, { choosingMetrics = false }, groups = { metric ->
-            if (metric.group != SeriesGroup.EXERCISE) listOf(metric.group.label)
+        { listOfNotNull(it.title, PrepAnalysis.jumpSource(it), it.unit).joinToString(" · ") }, { choosingMetrics = false }, groups = { metric ->
+            if (metric.group == SeriesGroup.START) listOf(TripleJump.CATEGORY)
+            else if (metric.group != SeriesGroup.EXERCISE) listOf(metric.group.label)
             else {
-                val kinds = groups[metric.id].orEmpty().ifEmpty { ExerciseKinds.suggest(metric.title) }
-                kinds.flatMap { kind ->
+                val kinds = groups[metric.id.baseExerciseId()].orEmpty().ifEmpty { ExerciseKinds.suggest(metric.title) }
+                val sections = kinds.flatMap { kind ->
                     if (kind == TripleJump.CATEGORY) listOf(ExerciseKinds.TECH, ExerciseKinds.JUMP) else listOf(kind)
                 }.ifEmpty { listOf(ExerciseKinds.OTHER) }.map { ExerciseKinds.shortLabels(it) }.distinct()
+                if (PrepAnalysis.jumpSource(metric) == null) sections else (sections + TripleJump.CATEGORY).distinct()
             }
         }) { list ->
         viewModel.selectComparisonMetrics(list.map { it.id })
@@ -228,7 +231,7 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                 }
                 item(key = "picker") {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Упражнения", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        Text("Показатели", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                         OutlinedButton(onClick = { choosingMetrics = true }, enabled = available.isNotEmpty(),
                             modifier = Modifier.coachTarget("prep.metrics")) {
                             Icon(Icons.Default.Add, contentDescription = null)
@@ -237,7 +240,7 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                     }
                 }
                 if (shownMetrics.isEmpty()) {
-                    item { Text(if (available.isEmpty()) "Пока нет результатов упражнений."
+                    item { Text(if (available.isEmpty()) "Пока нет результатов для сравнения."
                         else "Нажмите «Выбрать», чтобы добавить показатели.", color = cs.onSurfaceVariant) }
                 }
                 itemsIndexed(shownMetrics, key = { _, metric -> metric.id }) { index, metric ->
@@ -245,8 +248,9 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                     val values = remember(metric, reports) {
                         reports.map { PrepAnalysis.bestInPeriod(metric, it.from, it.to) }
                     }
-                    val category = groups[metric.id]?.firstOrNull() ?: ExerciseKinds.suggest(metric.title).firstOrNull()
-                    val accent = exerciseCategoryColor(category, cs.primary)
+                    val category = groups[metric.id.baseExerciseId()]?.firstOrNull() ?: ExerciseKinds.suggest(metric.title).firstOrNull()
+                    val source = if (metric.id.isVolumeSeries()) "Сумма за период" else PrepAnalysis.jumpSource(metric)
+                    val accent = if (metric.group == SeriesGroup.START) cs.tertiary else exerciseCategoryColor(category, cs.primary)
                     AppCard(modifier = Modifier.positionTarget(index).animateItem(),
                         border = BorderStroke(1.dp, accent.copy(alpha = 0.38f)),
                         containerColor = accent.copy(alpha = 0.065f).compositeOver(cs.surface),
@@ -266,7 +270,13 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                                         }
                                     }
                                 }, color = accent, label = "Показатель")
-                                Text(metric.title, Modifier.weight(1f).padding(horizontal = 6.dp), style = MaterialTheme.typography.titleMedium)
+                                Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                                    source?.let {
+                                        Text(it, style = MaterialTheme.typography.labelMedium,
+                                            color = if (metric.group == SeriesGroup.START) cs.tertiary else cs.onSurfaceVariant)
+                                    }
+                                    Text(metric.title, style = MaterialTheme.typography.titleMedium)
+                                }
                                 Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                     if (expanded) "Свернуть" else "Динамика")
                             }

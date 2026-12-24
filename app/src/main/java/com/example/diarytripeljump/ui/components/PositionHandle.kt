@@ -3,6 +3,7 @@ package com.example.diarytripeljump.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -40,6 +41,8 @@ import kotlin.math.roundToInt
 
 private class Positions {
     // A stable token prevents stale disposal callbacks from unregistering another row.
+    val moves = mutableStateMapOf<Int, (Int) -> Unit>()
+    val handles = mutableMapOf<Int, Rect>()
     val bounds = mutableMapOf<Any, Pair<Int, Rect>>()
     var source by mutableStateOf<Int?>(null)
     var target by mutableStateOf<Int?>(null)
@@ -71,7 +74,50 @@ fun Modifier.positionTarget(index: Int): Modifier = composed {
     DisposableEffect(group, token) {
         onDispose { group.bounds.remove(token) }
     }
-    onGloballyPositioned { group.bounds[token] = index to it.boundsInWindow() }
+    val feedback = LocalHapticFeedback.current
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val enabled = group.moves.containsKey(index)
+    onGloballyPositioned {
+        group.bounds[token] = index to it.boundsInWindow()
+        origin = it.positionInWindow()
+    }.pointerInput(group, index, enabled) {
+        if (!enabled) return@pointerInput
+        var ownsDrag = false
+        try {
+            detectDragGesturesAfterLongPress(
+                onDragStart = { point ->
+                    val handle = group.handles[index]
+                    val touch = origin + point
+                    if (group.source == null && handle != null && touch !in handle) {
+                        ownsDrag = true
+                        group.source = index
+                        group.target = index
+                        group.offset = touch - handle.center
+                        feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                },
+                onDragCancel = { if (ownsDrag) group.reset(); ownsDrag = false },
+                onDragEnd = {
+                    if (ownsDrag) {
+                        val to = group.target
+                        group.reset()
+                        ownsDrag = false
+                        if (to != null && to != index) group.moves[index]?.invoke(to)
+                    }
+                }
+            ) { change, delta ->
+                if (ownsDrag) {
+                    change.consume()
+                    group.offset += delta
+                    val next = group.at(origin + change.position)
+                    if (next != group.target && next != null) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    group.target = next
+                }
+            }
+        } finally {
+            if (ownsDrag) group.reset()
+        }
+    }
         .drawWithContent {
             drawContent()
             val source = group.source
@@ -100,6 +146,16 @@ fun PositionHandle(
     val active = group?.source == index
     val highlighted = group?.target == index
     val enabled = count > 1 && index in 0 until count
+    DisposableEffect(group, index, enabled, count) {
+        val action: (Int) -> Unit = { to -> if (to in 0 until count) move(to) }
+        if (group != null && enabled) group.moves[index] = action
+        onDispose {
+            if (group != null && group.moves[index] === action) {
+                group.moves.remove(index)
+                group.handles.remove(index)
+            }
+        }
+    }
     val background = color.copy(alpha = 0.19f).compositeOver(MaterialTheme.colorScheme.surface)
     val drag = if (group != null && enabled) Modifier.pointerInput(group, index, count) {
         try {
@@ -131,7 +187,11 @@ fun PositionHandle(
     } else Modifier
     Box(
         modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .onGloballyPositioned { origin = it.positionInWindow() }
+            .onGloballyPositioned {
+                origin = it.positionInWindow()
+                if (enabled && group != null) group.handles[index] = Rect(origin, Offset(
+                    origin.x + it.size.width, origin.y + it.size.height))
+            }
             .then(drag)
             .clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Выбрать позицию") { choosing = true }

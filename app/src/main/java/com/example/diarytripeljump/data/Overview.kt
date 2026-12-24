@@ -63,7 +63,7 @@ private fun shortDay(millis: Long) = SimpleDateFormat("d MMMM yyyy", Locale("ru"
 fun runUpShots(trainings: List<TrainingWithExercises>, competitions: List<Competition>): List<RunUpShot> =
     (trainings.filter { !it.training.isSkipped && it.training.completed == true }.flatMap { t ->
         val id = "t:${t.training.id}"
-        val label = "Тренировка ${shortDay(t.training.date)}"
+        val label = (t.training.customName ?: "Тренировка") + " · " + shortDay(t.training.date)
         t.exerciseResults.filter { it.runUpJson != null }.flatMap { r ->
             val notes = AttemptNotes.decode(r.attemptNotesJson)
             RunUp.decode(r.runUpJson).mapIndexedNotNull { i, a ->

@@ -68,6 +68,7 @@ internal class TrainingResultWriter(private val repository: TripleJumpRepository
                     repsPerSetJson = input.repsPerSet?.joinToString(","),
                     isTimed = input.isTimed,
                     notes = input.notes?.trim()?.takeIf { it.isNotEmpty() },
+                    strengthMode = input.strengthMode.takeIf { input.unit == ResultUnit.KG && !input.isTimed },
                     attemptNotesJson = input.attemptNotes
                 )
             if (old == null) repository.insertExerciseResult(row)

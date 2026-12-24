@@ -64,7 +64,7 @@ internal fun jumpReview(
     val series = ChartData.buildSeries(done.flatMap { session -> session.exerciseResults.filterNot {
         TripleJump.isClassicTrainingExercise(it.exerciseName) || RunUp.isExercise(it.exerciseName)
     } }, emptyList(), emptyList(), emptyList(), emptyList())
-    val trends = series.mapNotNull { s ->
+    val trends = series.filterNot { it.id.isVolumeSeries() }.mapNotNull { s ->
         val before = PrepAnalysis.bestInPeriod(s, from, middle) ?: return@mapNotNull null
         val after = PrepAnalysis.bestInPeriod(s, middle, end) ?: return@mapNotNull null
         if (!before.isFinite() || !after.isFinite() || before <= 0) return@mapNotNull null

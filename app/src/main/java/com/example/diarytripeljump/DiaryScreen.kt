@@ -112,6 +112,7 @@ fun DiaryScreen(
     viewModel: DiaryViewModel,
     onNavigate: (String) -> Unit = {},
     onOpenProfile: () -> Unit = {},
+    onOpenStart: (Long) -> Unit = { onNavigate(Routes.COMPETITIONS) },
     onNewTraining: () -> Unit = {},
     onOpenAnalytics: () -> Unit = {}
 ) {
@@ -272,7 +273,7 @@ fun DiaryScreen(
                         }
                         .minByOrNull { it.second }
                     if (next != null) {
-                        NextCompetitionHero(competition = next.first, performanceDate = next.second, onClick = { onNavigate(Routes.COMPETITIONS) })
+                        NextCompetitionHero(competition = next.first, performanceDate = next.second, onClick = { onOpenStart(next.first.id) })
                     } else {
                         EmptyState(
                             icon = Icons.Default.EventAvailable,
@@ -328,7 +329,7 @@ fun DiaryScreen(
                             AppCard {
                                 val rows = startResults.take(5)
                                 rows.forEachIndexed { index, row ->
-                                    StartResultRow(row = row, onClick = { onNavigate(Routes.COMPETITIONS) })
+                                    StartResultRow(row = row, onClick = { onOpenStart(row.competition.id) })
                                     if (index < rows.lastIndex) {
                                         HorizontalDivider(
                                             modifier = Modifier.padding(start = 68.dp),
