@@ -2,6 +2,10 @@ package com.example.diarytripeljump.data
 
 import android.content.Context
 
+enum class DiaryPattern(val label: String) {
+    NONE("Без узора"), DOTS("Точки"), TRACK("Беговые дорожки"), WAVES("Волны"), GRID("Сетка")
+}
+
 /** Настройки приложения, которые должны переживать перезапуск (хранятся в diary_prefs). */
 class AppPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
@@ -9,6 +13,10 @@ class AppPreferences(context: Context) {
     var hiddenHomeBlocks: Set<String>
         get() = prefs.getStringSet("hidden_home_blocks", emptySet()).orEmpty().toSet()
         set(value) = prefs.edit().putStringSet("hidden_home_blocks", value).apply()
+
+    var backgroundPattern: DiaryPattern
+        get() = DiaryPattern.entries.find { it.name == prefs.getString("background_pattern", null) } ?: DiaryPattern.NONE
+        set(value) = prefs.edit().putString("background_pattern", value.name).apply()
 
     var isDarkTheme: Boolean
         get() = prefs.getBoolean(KEY_DARK_THEME, false)

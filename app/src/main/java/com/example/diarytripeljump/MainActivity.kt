@@ -1,5 +1,9 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.navigation.MainScreen
+import com.example.diarytripeljump.presentation.DiaryViewModel
+import com.example.diarytripeljump.presentation.DiaryViewModelFactory
+
 import com.example.diarytripeljump.ui.components.ConfirmHost
 import android.graphics.Color
 import android.content.Intent

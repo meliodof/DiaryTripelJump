@@ -26,4 +26,14 @@ class ExerciseKindsTest {
         assertEquals(listOf(ExerciseKinds.RUN), ExerciseKinds.suggest("60 м"))
         assertFalse(ExerciseKinds.RUN in ExerciseKinds.suggest("Тройной с полного разбега"))
     }
+
+    @Test fun boundsWithMissingCategoryAreJumps() {
+        for (name in listOf("Пятерной с ноги на ногу", "Десятерной с ноги на ногу", "Пятерной с разбега", "С места")) {
+            for (kind in listOf(ExerciseKinds.OTHER, ExerciseKinds.stored(ExerciseKinds.OTHER), "Пользовательские")) {
+                assertEquals(ExerciseKinds.JUMP, ExerciseKinds.display(Exercise(name = name, categoryName = kind)))
+            }
+        }
+        assertEquals(ExerciseKinds.TECH, ExerciseKinds.display(
+            Exercise(name = "Пятерной с разбега", categoryName = ExerciseKinds.stored(ExerciseKinds.TECH))))
+    }
 }

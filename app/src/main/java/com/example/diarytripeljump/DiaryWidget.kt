@@ -1,5 +1,7 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.navigation.Routes
+
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider

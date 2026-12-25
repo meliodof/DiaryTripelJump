@@ -1,5 +1,11 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.ui.analytics.binFor
+import com.example.diarytripeljump.ui.analytics.heatBins
+import com.example.diarytripeljump.ui.analytics.heatColor
+import com.example.diarytripeljump.ui.analytics.placeCounts
+import com.example.diarytripeljump.ui.analytics.toeZ
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

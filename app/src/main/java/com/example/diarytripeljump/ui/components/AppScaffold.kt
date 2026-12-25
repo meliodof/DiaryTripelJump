@@ -3,9 +3,10 @@ package com.example.diarytripeljump.ui.components
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.MediumTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -36,7 +37,7 @@ fun AppScreenScaffold(
     Scaffold(
         snackbarHost = snackbarHost,
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             val controls: @Composable RowScope.() -> Unit = {
                     if (onHelp != null) {
@@ -62,17 +63,17 @@ fun AppScreenScaffold(
             val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
             val width = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
             if (width < 340 || scale > 1.2f) {
-                Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp)) {
+                Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).statusBarsPadding().padding(horizontal = 16.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, content = controls)
                     Text(title, style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
                 }
-            } else LargeTopAppBar(
+            } else MediumTopAppBar(
                 title = {
                     Text(
                         text = title,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.Bold
                     )
                 },
                 actions = controls,

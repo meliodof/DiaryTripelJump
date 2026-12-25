@@ -41,10 +41,12 @@ object ExerciseKinds {
 
     private val runningDistance = Regex("""^\d+\s*м(?:\s|$)""")
 
+    private val bounds = Regex("""^(?:двойной|пятерной|пятискок|десятерной|десятискок|пятерный|десятерный|с места)(?:\s|$)""")
+
     fun suggest(name: String, inventory: String? = null): List<String> {
         val n = name.trim().lowercase().replace('ё', 'е')
         val hurdle = "барьер" in n || inventory.orEmpty().contains("барьер", true)
-        val jumping = listOf("прыж", "прыг", "многоскок", "тройной").any { it in n }
+        val jumping = bounds.containsMatchIn(n) || listOf("прыж", "прыг", "многоскок", "тройной").any { it in n }
         return when {
             n.startsWith("бег") || n.startsWith("спринт") || n.startsWith("ускорен") || runningDistance.containsMatchIn(n) -> listOf(RUN)
             (jumping || hurdle) && ("в шаге" in n || "через шаг" in n || "тройной" in n) -> listOf(JUMP, TECH)
@@ -59,10 +61,10 @@ object ExerciseKinds {
     fun stored(value: String): String = prefix + value.removePrefix(prefix)
     fun display(ex: Exercise): String {
         val raw = ex.categoryName.orEmpty()
-        if (raw.startsWith(prefix)) return raw.removePrefix(prefix)
+        if (raw.startsWith(prefix) && raw != stored(OTHER) && raw != prefix) return raw.removePrefix(prefix)
         if (raw == TripleJump.CATEGORY) return raw
         val suggested = suggest(ex.name, ex.inventoryName)
-        if (raw.isBlank() || raw == "Пользовательские" ||
+        if (raw.removePrefix(prefix).isBlank() || raw.removePrefix(prefix) == OTHER || raw == "Пользовательские" ||
             (suggested == listOf(JUMP, TECH) && split(raw).size == 1 &&
                 (ex.name.contains("барьер", true) || ex.inventoryName.orEmpty().contains("барьер", true))))
             return suggested.joinToString(separator).ifBlank { OTHER }

@@ -1,6 +1,14 @@
 package com.example.diarytripeljump.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -72,6 +80,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Отступ между названием, значением и пояснением внутри одного блока. */
+internal val CardTextSpacing = Arrangement.spacedBy(6.dp)
+
 /**
  * Базовая карточка приложения: плоская, тональная, с тонкой обводкой вместо тяжёлых теней.
  * Если передан [onClick] — карточка кликабельна и получает ripple.
@@ -81,7 +92,7 @@ fun AppCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     containerColor: Color = MaterialTheme.colorScheme.surface,
-    border: BorderStroke? = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    border: BorderStroke? = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = MaterialTheme.shapes.large
@@ -89,7 +100,7 @@ fun AppCard(
         // лёгкое проседание под пальцем: карточка отвечает на нажатие сразу
         val interaction = remember { MutableInteractionSource() }
         val pressed by interaction.collectIsPressedAsState()
-        val scale by animateFloatAsState(targetValue = if (pressed) 0.97f else 1f, label = "cardPress")
+        val scale by animateFloatAsState(targetValue = if (pressed) 0.985f else 1f, label = "cardPress")
         Surface(
             onClick = onClick,
             modifier = modifier.graphicsLayer {
@@ -129,7 +140,7 @@ fun SectionHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = CardTextSpacing) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
@@ -171,8 +182,8 @@ fun IconBadge(
     Box(
         modifier = modifier
             .size(size)
-            .clip(CircleShape)
-            .background(container),
+            .clip(MaterialTheme.shapes.medium)
+            .background(background),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -233,7 +244,7 @@ fun StatTile(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             IconBadge(icon = icon, tint = tint, size = 34.dp, iconSize = 18.dp)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = CardTextSpacing) {
                 Text(
                     text = value,
                     style = com.example.diarytripeljump.ui.theme.NumberLarge,
@@ -309,52 +320,57 @@ fun SegmentedControl(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    if (options.isEmpty()) return
+    val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(20.dp)
+    val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        modifier.fillMaxWidth().clip(shape).background(cs.surfaceContainerHigh).padding(4.dp)
     ) {
-        androidx.compose.foundation.layout.BoxWithConstraints {
-            val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
-            val perRow = (maxWidth.value / (88f * scale)).toInt().coerceAtLeast(1)
-            Column(Modifier.fillMaxWidth().selectableGroup().padding(4.dp)) {
-                options.indices.chunked(perRow).forEach { indices ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        indices.forEach { index ->
-                            val label = options[index]
-                            val selected = index == selectedIndex
-                            val bg by animateColorAsState(
-                                targetValue = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                                label = "segmentBg"
-                            )
-                            val fg by animateColorAsState(
-                                targetValue = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                label = "segmentFg"
-                            )
-                            Box(
-                                modifier = Modifier
-                                .weight(1f)
-                                .clip(CircleShape)
-                                .background(bg)
-                                .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(index) })
-                                .heightIn(min = 48.dp)
-                                .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = if (options.size >= 3) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-                                    color = fg,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
+        // Равная высота всех сегментов, включая подписи в две строки.
+        val capacity = (maxWidth.value / (84f * fontScale)).toInt().coerceIn(1, options.size)
+        val rows = (options.size + capacity - 1) / capacity
+        val columns = (options.size + rows - 1) / rows
+        fun widthAt(row: Int) = minOf(columns, options.size - row * columns)
+        val active = selectedIndex.coerceIn(options.indices)
+        val line = active / columns
+        val left = animateFloatAsState((active % columns).toFloat() / widthAt(line), tween(270), label = "tabLeft")
+        val top = animateFloatAsState(line.toFloat() / rows, tween(270), label = "tabTop")
+        val span = animateFloatAsState(1f / widthAt(line), tween(270), label = "tabWidth")
+        Layout(
+            modifier = Modifier.fillMaxWidth().selectableGroup().drawBehind {
+                val x = if (layoutDirection == LayoutDirection.Ltr) left.value else 1f - left.value - span.value
+                val inset = 1.dp.toPx()
+                val radius = 16.dp.toPx()
+                drawRoundRect(cs.primaryContainer, Offset(x * size.width + inset, top.value * size.height + inset),
+                    Size((span.value * size.width - 2 * inset).coerceAtLeast(0f),
+                        (size.height / rows - 2 * inset).coerceAtLeast(0f)), CornerRadius(radius))
+            },
+            content = {
+                options.forEachIndexed { index, label ->
+                    val selected = index == active
+                    val color by animateColorAsState(
+                        if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                        tween(190), label = "tabText"
+                    )
+                    Box(Modifier.clip(RoundedCornerShape(16.dp))
+                        .selectable(selected, role = Role.Tab, onClick = { onSelect(index) })
+                        .padding(horizontal = 5.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        Text(label, style = if (options.size > 2) MaterialTheme.typography.labelMedium
+                            else MaterialTheme.typography.labelLarge, color = color, textAlign = TextAlign.Center)
                     }
                 }
+            }
+        ) { children, constraints ->
+            val w = constraints.maxWidth
+            val h = children.mapIndexed { i, cell ->
+                cell.maxIntrinsicHeight(w / widthAt(i / columns))
+            }.maxOrNull()!!.coerceAtLeast(48.dp.roundToPx()).coerceAtMost(constraints.maxHeight / rows)
+            val cells = children.mapIndexed { i, cell ->
+                cell.measure(Constraints.fixed(w / widthAt(i / columns), h))
+            }
+            layout(w, h * rows) {
+                cells.forEachIndexed { i, cell -> cell.placeRelative((i % columns) * cell.width, i / columns * h) }
             }
         }
     }
@@ -408,20 +424,19 @@ fun ToggleChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val cs = MaterialTheme.colorScheme
+    val fill by animateColorAsState(if (selected) cs.primaryContainer else cs.surface, tween(200), label = "chipFill")
+    val ink by animateColorAsState(if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant, tween(200), label = "chipText")
+    val line by animateColorAsState(if (selected) cs.primary else cs.outlineVariant, tween(200), label = "chipLine")
     FilterChip(
         selected = selected,
         onClick = onClick,
         modifier = modifier,
-        label = { Text(text = label) },
-        leadingIcon = if (selected) {
-            {
-                Icon(
-                    imageVector = Icons.Default.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(FilterChipDefaults.IconSize)
-                )
-            }
-        } else null
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, line),
+        colors = FilterChipDefaults.filterChipColors(containerColor = fill, selectedContainerColor = fill,
+            labelColor = ink, selectedLabelColor = ink),
+        label = { Text(label, modifier = Modifier.padding(vertical = 3.dp)) }
     )
 }
 
@@ -620,7 +635,7 @@ fun DateField(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = CardTextSpacing) {
             Text(text = label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(text = text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
         }
@@ -664,7 +679,7 @@ fun TimeField(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = CardTextSpacing) {
             Text(text = label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 text = millis?.let { SimpleDateFormat("HH:mm", Locale("ru")).format(Date(it)) } ?: "—",
@@ -677,3 +692,19 @@ fun TimeField(
 
 fun parseHexColor(hex: String, fallback: Color = Color(0xFF2E7D6B)): Color =
     try { Color(android.graphics.Color.parseColor(hex)) } catch (e: IllegalArgumentException) { fallback }
+
+/** Один ход анимации на всю вкладку. При прокрутке новые строки появляются сразу. */
+@Composable
+fun rememberTabMotion(index: Int): Modifier {
+    val previous = remember { androidx.compose.runtime.mutableIntStateOf(index) }
+    val sign = remember(index) { index.compareTo(previous.intValue) }
+    val progress = remember(index) { androidx.compose.animation.core.Animatable(if (sign == 0) 1f else 0f) }
+    androidx.compose.runtime.LaunchedEffect(index) {
+        previous.intValue = index
+        progress.animateTo(1f, tween(260))
+    }
+    return Modifier.graphicsLayer {
+        alpha = progress.value
+        translationX = sign * (1f - progress.value) * 20.dp.toPx()
+    }
+}

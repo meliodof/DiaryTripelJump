@@ -1,5 +1,8 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.presentation.ExerciseResultInput
+import com.example.diarytripeljump.presentation.TrainingResultWriter
+
 import android.content.Context
 import android.content.ContextWrapper
 import android.database.sqlite.SQLiteDatabase

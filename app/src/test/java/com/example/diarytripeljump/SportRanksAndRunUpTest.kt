@@ -1,5 +1,7 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.ui.catalog.titleWithColors
+
 import androidx.compose.ui.graphics.Color
 import com.example.diarytripeljump.data.AgeGroups
 import com.example.diarytripeljump.data.Competition

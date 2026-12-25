@@ -1,6 +1,8 @@
 package com.example.diarytripeljump
 
 import com.example.diarytripeljump.data.*
+import com.example.diarytripeljump.data.analytics.dailyPoints
+import com.example.diarytripeljump.data.analytics.detailsFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -126,5 +128,47 @@ class PreparationTest {
         assertEquals(3, marks.size)
         assertEquals(14.30, marks.filter { it.qualification }.maxOf { it.value }, 1e-9)
         assertEquals(14.20, marks.filterNot { it.qualification }.maxOf { it.value }, 1e-9)
+    }
+
+    @Test
+    fun timeDetailsSortEntriesAndExcludeNextPeriod() {
+        val run = AnalyticsSeries("rec:run", "Бег", "сек", SeriesGroup.EXERCISE, true, listOf(
+            SeriesSample(t0 + day, listOf(3.9, 3.7)),
+            SeriesSample(t0, listOf(4.1)),
+            SeriesSample(t0 + 2 * day, listOf(2.0)),
+            SeriesSample(t0, emptyList())
+        ))
+        val report = run.detailsFor(t0, t0 + 2 * day)
+        assertEquals(listOf(4.1, 3.7), report.trend)
+        assertEquals(3, report.count)
+        assertEquals(3.9, report.average!!, 0.0001)
+        assertEquals(3.7, report.total!!, 0.0001)
+        val empty = run.detailsFor(t0 - day, t0)
+        assertNull(empty.average)
+        assertNull(empty.total)
+    }
+
+    @Test
+    fun volumeDetailsSumLoadsButMaximumUsesBestAttempt() {
+        val series = squat(0 to 90.0, 1 to 100.0)
+        assertEquals(100.0, series.detailsFor(t0, t0 + 2 * day).total!!, 0.001)
+        val volume = series.copy(id = "volume:rec:squat", samples = listOf(
+            SeriesSample(t0, listOf(300.0, 200.0)), SeriesSample(t0 + day, listOf(400.0))
+        )).detailsFor(t0, t0 + 2 * day)
+        assertEquals(listOf(500.0, 400.0), volume.trend)
+        assertEquals(900.0, volume.total!!, 0.001)
+        assertEquals(450.0, volume.average!!, 0.001)
+    }
+
+    @Test
+    fun overlayKeepsCalendarGapsAndSeparatesVolumeFromBest() {
+        val m = squat(0 to 60.0, 0 to 70.0, 2 to 90.0, 3 to 110.0)
+        val points = m.dailyPoints(t0, t0 + 3 * day, true)
+        assertEquals(listOf(1L, 3L), points.map { it.date })
+        assertEquals(listOf(70.0, 90.0), points.map { it.value })
+        assertEquals(60.0, m.copy(lowerIsBetter = true).dailyPoints(t0, t0 + day, true).single().value, 0.001)
+        val volume = m.copy(id = "volume:rec:squat").dailyPoints(t0, t0 + day, false).single()
+        assertEquals(t0, volume.date)
+        assertEquals(130.0, volume.value, 0.001)
     }
 }

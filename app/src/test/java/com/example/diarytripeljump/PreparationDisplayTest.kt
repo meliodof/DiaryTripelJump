@@ -1,5 +1,7 @@
 package com.example.diarytripeljump
 
+import com.example.diarytripeljump.ui.shared.WellbeingDraft
+
 import com.example.diarytripeljump.data.DailyWellbeing
 import com.example.diarytripeljump.data.preparationValue
 import org.junit.Assert.assertEquals
