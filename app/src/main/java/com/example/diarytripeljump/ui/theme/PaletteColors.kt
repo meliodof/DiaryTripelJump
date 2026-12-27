@@ -70,3 +70,18 @@ fun ExtraColors.withPalette(palette: CustomPalette): ExtraColors {
     val end = lerp(base, Color.Black, 0.12f)
     return copy(heroStart = start, heroEnd = end, onHero = textOn(end))
 }
+
+/** Цвета проверяются на тех подложках, на которых лаунчер покажет текст. */
+internal class WidgetColors(scheme: ColorScheme) {
+    val background = lerp(scheme.surface, scheme.primary, 0.08f)
+    val recordTile = lerp(background, scheme.secondary, 0.16f)
+    val lastTile = lerp(background, scheme.tertiary, 0.16f)
+    val text = readableOn(scheme.onSurface, background)
+    val accent = readableOn(scheme.primary, background)
+    val recordLabel = readableOn(text, recordTile)
+    val lastLabel = readableOn(text, lastTile)
+    val record = readableOn(scheme.secondary, recordTile)
+    val last = readableOn(scheme.tertiary, lastTile)
+    val action = scheme.primary
+    val onAction = readableOn(scheme.onPrimary, action)
+}

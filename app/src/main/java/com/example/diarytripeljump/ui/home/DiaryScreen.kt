@@ -61,7 +61,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -346,14 +345,8 @@ fun DiaryScreen(
                         } else {
                             AppCard {
                                 val rows = startResults.take(5)
-                                rows.forEachIndexed { index, row ->
+                                rows.forEach { row ->
                                     StartResultRow(row = row, onClick = { onOpenStart(row.competition.id) })
-                                    if (index < rows.lastIndex) {
-                                        HorizontalDivider(
-                                            modifier = Modifier.padding(start = 68.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -378,7 +371,7 @@ fun DiaryScreen(
                             )
                         } else {
                             AppCard {
-                                favorites.forEachIndexed { index, ex ->
+                                favorites.forEach { ex ->
                                     FavoriteExerciseRow(
                                         exercise = ex,
                                         records = records,
@@ -386,12 +379,6 @@ fun DiaryScreen(
                                         trainings = trainings,
                                         onClick = { record -> if (record != null) detailKey = record.key else onNavigate(Routes.RECORDS) }
                                     )
-                                    if (index < favorites.lastIndex) {
-                                        HorizontalDivider(
-                                            modifier = Modifier.padding(start = 68.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -481,7 +468,6 @@ private fun MainJumpCard(
                     color = MaterialTheme.extraColors.gold,
                     onClick = onCompetition
                 )
-                HorizontalDivider(color = cs.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
                 JumpTrendRow(
                     title = "На тренировках",
                     points = training?.points.orEmpty(),

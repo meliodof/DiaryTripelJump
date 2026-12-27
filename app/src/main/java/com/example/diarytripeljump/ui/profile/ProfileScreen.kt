@@ -324,7 +324,6 @@ fun ProfileScreen(
                     subtitle = rankSubtitle(autoRank, athleteProfile?.gender),
                     onClick = { showRanksDialog = true }
                 )
-                HorizontalDivider(modifier = Modifier.padding(start = 70.dp), color = cs.outlineVariant)
                 ProfileOptionRow(
                     icon = Icons.AutoMirrored.Filled.DirectionsRun,
                     title = when (athleteProfile?.leadingLeg) {
@@ -335,7 +334,6 @@ fun ProfileScreen(
                     subtitle = "Нога отталкивания в тройном прыжке",
                     onClick = { showEditDialog = true }
                 )
-                HorizontalDivider(modifier = Modifier.padding(start = 70.dp), color = cs.outlineVariant)
                 val currentRunUp = runUpHistory.firstOrNull()
                 ProfileOptionRow(
                     icon = Icons.Default.Straighten,
@@ -343,7 +341,6 @@ fun ProfileScreen(
                     subtitle = if (currentRunUp == null) "Нажмите, чтобы указать" else "Меняется, когда отнёс или поднёс отметку",
                     onClick = { showRunUpDialog = true }
                 )
-                HorizontalDivider(modifier = Modifier.padding(start = 70.dp), color = cs.outlineVariant)
                 ProfileOptionRow(
                     icon = Icons.Default.RecordVoiceOver,
                     title = "Обращение в приложении",

@@ -38,7 +38,6 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -192,7 +191,6 @@ private fun RecordHero(record: RecordSummary, goal: ExerciseGoal?) {
                 Text(text = fullDate(record.bestDate), style = MaterialTheme.typography.labelMedium, color = onHero.copy(alpha = 0.75f))
             }
             Text(text = formatRecordValue(countUp(record.best), record.unit), style = NumberHero, color = onHero, maxLines = 1)
-            HorizontalDivider(color = onHero.copy(alpha = 0.2f))
             Row(modifier = Modifier.fillMaxWidth()) {
                 HeroStat("СЕЗОН", season?.let { formatRecordValue(it, record.unit) } ?: "—", Modifier.weight(1f))
                 HeroStat("ПОСЛЕДНИЙ", latest?.let { formatRecordValue(it.value, record.unit) } ?: "—", Modifier.weight(1f))
@@ -520,43 +518,43 @@ private fun HistoryCard(record: RecordSummary) {
     val extra = MaterialTheme.extraColors
     val entries = record.history.reversed()
     Text(text = "История рекорда", style = MaterialTheme.typography.titleMedium, color = cs.onBackground)
-    AppCard {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         entries.forEachIndexed { index, entry ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconBadge(
-                    icon = if (index == 0) Icons.Default.EmojiEvents else Icons.Default.History,
-                    tint = if (index == 0) extra.gold else cs.onSurfaceVariant,
-                    size = 36.dp,
-                    iconSize = 18.dp
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = CardTextSpacing) {
-                    Text(text = formatRecordValue(entry.value, record.unit), style = NumberMedium, color = cs.onSurface)
-                    Text(
-                        text = buildList {
-                            add(fullDate(entry.date))
-                            add(if (entry.isCompetition) "старт" else "тренировка")
-                            if (!entry.inventoryLabel.isNullOrBlank()) add(entry.inventoryLabel)
-                        }.joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant
+            AppCard(containerColor = if (index == 0) cs.primaryContainer.copy(alpha = 0.32f)
+                else cs.surfaceContainerLow, border = null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconBadge(
+                        icon = if (index == 0) Icons.Default.EmojiEvents else Icons.Default.History,
+                        tint = if (index == 0) extra.gold else cs.onSurfaceVariant,
+                        size = 36.dp,
+                        iconSize = 18.dp
                     )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = CardTextSpacing) {
+                        Text(text = formatRecordValue(entry.value, record.unit), style = NumberMedium, color = cs.onSurface)
+                        Text(
+                            text = buildList {
+                                add(fullDate(entry.date))
+                                add(if (entry.isCompetition) "старт" else "тренировка")
+                                if (!entry.inventoryLabel.isNullOrBlank()) add(entry.inventoryLabel)
+                            }.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
+                    if (entry.previousValue != null) {
+                        StatusPill(
+                            text = formatRecordDelta(entry.value, entry.previousValue, record.unit),
+                            contentColor = cs.onPrimaryContainer,
+                            containerColor = cs.primaryContainer
+                        )
+                    }
                 }
-                if (entry.previousValue != null) {
-                    StatusPill(
-                        text = formatRecordDelta(entry.value, entry.previousValue, record.unit),
-                        contentColor = cs.onPrimaryContainer,
-                        containerColor = cs.primaryContainer
-                    )
-                }
-            }
-            if (index < entries.lastIndex) {
-                HorizontalDivider(color = cs.outlineVariant, modifier = Modifier.padding(start = 64.dp))
             }
         }
     }

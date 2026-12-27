@@ -2,8 +2,6 @@ package com.example.diarytripeljump.ui.analytics
 
 import com.example.diarytripeljump.ui.components.CardTextSpacing
 import com.example.diarytripeljump.presentation.DiaryViewModel
-import com.example.diarytripeljump.ui.help.HelpIconButton
-import com.example.diarytripeljump.ui.help.rememberHelp
 import com.example.diarytripeljump.ui.training.exerciseCategoryColor
 
 import androidx.compose.foundation.selection.toggleable
@@ -13,6 +11,11 @@ import com.example.diarytripeljump.data.SeriesGroup
 import com.example.diarytripeljump.data.baseExerciseId
 import com.example.diarytripeljump.data.isVolumeSeries
 import com.example.diarytripeljump.data.startOfDay
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import com.example.diarytripeljump.ui.theme.readableOn
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -33,11 +36,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -111,7 +111,6 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
     val starts = remember(competitions, now) { PrepAnalysis.starts(competitions, now) }
     var ids by rememberSaveable { mutableStateOf(listOf<Long>()) }
     val metricIds by viewModel.comparisonMetrics.collectAsState()
-    var showHints by rememberSaveable { mutableStateOf(false) }
     var showLoad by rememberSaveable { mutableStateOf(false) }
     var beginnings by rememberSaveable { mutableStateOf(hashMapOf<Long, Long>()) }
     var endings by rememberSaveable { mutableStateOf(hashMapOf<Long, Long>()) }
@@ -190,11 +189,7 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
     }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад") }
-            Text("Сравнение периодов", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            HelpIconButton(onClick = rememberHelp(HelpTopic.F_PREPARATION), id = "prep.help")
-        }
+        AnalyticsHeader("Сравнение периодов", HelpTopic.F_PREPARATION, "prep.help", onBack)
         PositionGroup {
             LazyColumn(
                 state = listState,
@@ -224,7 +219,6 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                             if (byStart) Text("Даты подготовки", style = MaterialTheme.typography.titleSmall)
                             PositionGroup {
                                 windows.forEachIndexed { index, window ->
-                                    if (index > 0) HorizontalDivider()
                                     DateRangeRow(reports[index], window, index, windows.size, { moveWindow(index, it) },
                                         { beginnings = HashMap(beginnings).apply { put(window.id, it) } },
                                         { endings = HashMap(endings).apply { put(window.id, shiftDay(it, 1)) } })
@@ -237,10 +231,6 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                             }
                         }
                     }
-                }
-                if (byStart) {
-                    item { Disclosure("Подсказки к стартам", showHints) { showHints = !showHints } }
-                    if (showHints) items(selected, key = { "hint-" + it.competition.id }) { JumpReviewCard(viewModel, it) }
                 }
                 item(key = "picker") {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -304,20 +294,15 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     results.forEachIndexed { column, value ->
                                         val period = pair * columns + column
-                                        Surface(onClick = { showDetails = true }, modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium,
-                                            color = cs.surfaceContainerLow) {
-                                            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = CardTextSpacing) {
-                                                Text("Период " + (period + 1), style = MaterialTheme.typography.labelMedium,
-                                                    color = cs.onSurfaceVariant)
-                                                Text(value?.let { preparationValue(it, metric.unit) + " " + metric.unit } ?: "—",
-                                                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                            }
-                                        }
+                                        PeriodValueTile(
+                                            "Период " + (period + 1),
+                                            value?.let { preparationValue(it, metric.unit) + " " + metric.unit } ?: "—",
+                                            Modifier.weight(1f)
+                                        ) { showDetails = true }
                                     }
                                 }
                             }
                             if (expanded) {
-                                HorizontalDivider()
                                 Text("Первая и последняя треть периода", style = MaterialTheme.typography.titleSmall)
                                 reports.forEachIndexed { periodIndex, report ->
                                     PeriodBlock(periodIndex, report) {
@@ -405,8 +390,9 @@ private fun CompetitionComparison(selected: List<StartWithResult>, now: Long, mo
 }
 
 @Composable
-private fun <T> SelectionDialog(title: String, options: List<T>, selected: List<T>, label: (T) -> String,
-    dismiss: () -> Unit, groups: (T) -> List<String> = { listOf("") }, applySelection: (List<T>) -> Unit) {
+internal fun <T> SelectionDialog(title: String, options: List<T>, selected: List<T>, label: (T) -> String,
+    dismiss: () -> Unit, groups: (T) -> List<String> = { listOf("") },
+    allowEmpty: Boolean = false, searchable: Boolean = true, applySelection: (List<T>) -> Unit) {
     var draft by remember(options) { mutableStateOf(selected.toSet()) }
     var query by remember { mutableStateOf("") }
     var opened by remember { mutableStateOf<String?>(null) }
@@ -421,8 +407,10 @@ private fun <T> SelectionDialog(title: String, options: List<T>, selected: List<
     }
     AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = {
         Column {
-            OutlinedTextField(query, { query = it }, label = { Text("Поиск") }, singleLine = true)
-            TextButton(onClick = { toggle(visible) }, enabled = visible.isNotEmpty()) {
+            if (searchable) OutlinedTextField(query, { query = it }, label = { Text("Поиск") }, singleLine = true)
+            if (allowEmpty && !searchable) {
+                TextButton(onClick = { draft = emptySet() }, enabled = draft.isNotEmpty()) { Text("Снять все отметки") }
+            } else TextButton(onClick = { toggle(visible) }, enabled = visible.isNotEmpty()) {
                 Text(when {
                     visible.isEmpty() -> "Ничего не найдено"
                     draft.containsAll(visible) -> if (query.isBlank()) "Снять все отметки" else "Снять найденные"
@@ -434,7 +422,6 @@ private fun <T> SelectionDialog(title: String, options: List<T>, selected: List<
                 sections.forEach { (group, members) ->
                     val open = group.isEmpty() || query.isNotBlank() || opened == group
                     if (group.isNotEmpty()) item {
-                        HorizontalDivider()
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = draft.containsAll(members), onCheckedChange = { toggle(members) })
                             val title = group + " · " + members.count { it in draft } + "/" + members.size
@@ -455,14 +442,16 @@ private fun <T> SelectionDialog(title: String, options: List<T>, selected: List<
             }
         }
     }, confirmButton = {
-        TextButton(onClick = { applySelection(draft.toList()) }, enabled = draft.isNotEmpty()) { Text("Применить · " + draft.size) }
+        TextButton(onClick = { applySelection(draft.toList()) }, enabled = allowEmpty || draft.isNotEmpty()) {
+            Text(if (draft.isEmpty() && allowEmpty) "Без наложения" else "Применить · " + draft.size)
+        }
     }, dismissButton = { TextButton(onClick = dismiss) { Text("Отмена") } })
 }
 
 private fun shortDate(date: Long) = SimpleDateFormat("dd.MM.yy", Locale("ru")).format(Date(date))
 
 @Composable
-private fun Disclosure(label: String, open: Boolean, onClick: () -> Unit) {
+internal fun Disclosure(label: String, open: Boolean, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
@@ -506,7 +495,7 @@ private fun LoadDetails(p: PeriodStats) {
 
 
 @Composable
-private fun Fact(label: String, value: String) {
+internal fun Fact(label: String, value: String) {
     val cs = MaterialTheme.colorScheme
     val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -527,18 +516,74 @@ private fun Fact(label: String, value: String) {
     }
 }
 
+@Composable
+internal fun PeriodValues(
+    left: String, first: String, right: String, second: String,
+    leftColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    rightColor: Color = MaterialTheme.colorScheme.surfaceContainerLow
+) {
+    val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < 264.dp * scale) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PeriodValueTile(left, first, Modifier.fillMaxWidth(), leftColor)
+                PeriodValueTile(right, second, Modifier.fillMaxWidth(), rightColor)
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PeriodValueTile(left, first, Modifier.weight(1f), leftColor)
+                PeriodValueTile(right, second, Modifier.weight(1f), rightColor)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PeriodValueTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    onClick: (() -> Unit)? = null
+) {
+    val content: @Composable () -> Unit = {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = CardTextSpacing) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+    }
+    val shape = MaterialTheme.shapes.medium
+    if (onClick == null) Surface(modifier = modifier, shape = shape, color = color, content = content)
+    else Surface(onClick = onClick, modifier = modifier, shape = shape, color = color, content = content)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PeriodBlock(index: Int, period: PeriodStats, content: @Composable () -> Unit) {
+internal fun PeriodBlock(
+    index: Int,
+    period: PeriodStats,
+    title: String? = null,
+    content: @Composable () -> Unit
+) {
     val cs = MaterialTheme.colorScheme
-    AppCard(Modifier.fillMaxWidth(), containerColor = cs.surfaceContainerLow, border = null) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                Text("Период " + (index + 1), style = MaterialTheme.typography.titleSmall)
+    val colors = themeColors().take(2) + SeriesColors
+    val tint = colors[index % colors.size]
+    AppCard(Modifier.fillMaxWidth(), containerColor = cs.surfaceContainerLow) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = MaterialTheme.shapes.small, color = tint.copy(alpha = 0.14f)) {
+                    Row(Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(8.dp).background(tint, CircleShape))
+                        Text("Период " + (index + 1), style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
+                    }
+                }
                 Text(shortDate(period.from) + " — " + shortDate(shiftDay(period.to, -1)),
-                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    modifier = Modifier.padding(start = 6.dp), style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant)
             }
+            if (!title.isNullOrBlank()) Text(title, style = MaterialTheme.typography.titleMedium)
             content()
         }
     }
@@ -547,19 +592,26 @@ internal fun PeriodBlock(index: Int, period: PeriodStats, content: @Composable (
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MetricRow(m: PrepMetric) {
-    val cs = MaterialTheme.colorScheme
-    val color = when (m.improved) { true -> Better; false -> cs.error; null -> cs.onSurfaceVariant }
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         Text("${preparationValue(m.start, m.unit)} → ${preparationValue(m.end, m.unit)} ${m.unit}",
             style = MaterialTheme.typography.titleMedium)
-        val sign = if (m.change > 0) "+" else if (m.change < 0) "−" else ""
-        Surface(shape = RoundedCornerShape(8.dp), color = color.copy(alpha = 0.14f)) {
-            Text(
-                "$sign${preparationValue(abs(m.change), m.unit)} ${m.unit}" + (m.changePercent?.let { " · $sign${formatNumber((abs(it) * 10).roundToInt() / 10.0)} %" } ?: ""),
-                style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = color,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-            )
-        }
+        ChangeBadge(m.change, m.changePercent, m.unit, m.improved)
+    }
+}
+
+@Composable
+internal fun ChangeBadge(change: Double, percent: Double?, unit: String, improved: Boolean?) {
+    val cs = MaterialTheme.colorScheme
+    val tint = when (improved) { true -> Better; false -> cs.error; null -> cs.onSurfaceVariant }
+    val fill = tint.copy(alpha = 0.14f).compositeOver(cs.surfaceContainerLow)
+    val sign = if (change > 0) "+" else if (change < 0) "−" else ""
+    Surface(shape = RoundedCornerShape(8.dp), color = fill) {
+        Text(
+            sign + preparationValue(abs(change), unit) + " " + unit +
+                (percent?.let { " · " + sign + formatNumber((abs(it) * 10).roundToInt() / 10.0) + " %" } ?: ""),
+            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = readableOn(tint, fill),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+        )
     }
 }

@@ -26,7 +26,8 @@ data class RunUpShot(
     val sourceLabel: String = "",
     /** Где лежит попытка — к ней можно оставить комментарий прямо с экрана попаданий. */
     val ref: AttemptRef? = null,
-    val note: String? = null
+    val note: String? = null,
+    val seriesLabel: String = ""
 )
 
 /** Тренировка или старт, в которых отмечали попадание в брусок. */
@@ -68,17 +69,24 @@ fun runUpShots(trainings: List<TrainingWithExercises>, competitions: List<Compet
             val notes = AttemptNotes.decode(r.attemptNotesJson)
             RunUp.decode(r.runUpJson).mapIndexedNotNull { i, a ->
                 val key = AttemptNotes.exerciseKey(i)
-                a.boardFeet?.let { RunUpShot(r.date, it, false, id, label, AttemptRef(false, r.id, key), notes[key]) }
+                a.boardFeet?.let { RunUpShot(r.date, it, false, id, label, AttemptRef(false, r.id, key), notes[key], r.exerciseName + RecordsEngine.spikesSuffix(r.inSpikes)) }
             }
         }
     } + competitions.flatMap { c ->
         val id = "c:${c.id}"
-        val label = "${c.name}, ${shortDay(c.date)}"
+        val days = c.performanceDates()
+        val label = c.name + " · " + shortDay(days.first()) +
+            if (days.size > 1) " — " + shortDay(days.last()) else ""
         val notes = AttemptNotes.decode(c.attemptNotesJson)
-        fun part(json: String?, day: Long, key: (Int) -> String) = RunUp.decode(json).mapIndexedNotNull { i, a ->
-            a.boardFeet?.let { RunUpShot(day, it, true, id, label, AttemptRef(true, c.id, key(i)), notes[key(i)]) }
-        }
-        part(c.qualificationRunUpJson, c.qualificationDate ?: c.date, AttemptNotes::qualificationKey) + part(c.runUpJson, c.finalDate ?: c.date, AttemptNotes::finalKey)
+        fun part(json: String?, day: Long, stage: String, key: (Int) -> String) =
+            RunUp.decode(json).mapIndexedNotNull { i, a ->
+                val attemptKey = key(i)
+                a.boardFeet?.let {
+                    RunUpShot(day, it, true, id, label, AttemptRef(true, c.id, attemptKey), notes[attemptKey], stage)
+                }
+            }
+        part(c.qualificationRunUpJson, c.qualificationDate ?: c.date, "Квалификация", AttemptNotes::qualificationKey) +
+            part(c.runUpJson, c.finalDate ?: c.date, if (c.hasQualification) "Финал" else "Выступление", AttemptNotes::finalKey)
     }).sortedBy { it.date }
 
 /** Разброс относительно среднего и расстояние до линии — разные характеристики. */
@@ -92,6 +100,19 @@ fun RunUpView.stability(): RunUpStability {
     return RunUpStability(spread, shots.map { abs(it.feet) }.average(), 100.0 * fouls / shots.size)
 }
 
+/** Перенос старта от бруска уменьшает координату носка при неизменном разбеге. */
+internal data class MarkPreview(val hits: Int, val fouls: Int, val shorts: Int)
+
+internal fun List<RunUpShot>.previewMark(shiftFeet: Double): MarkPreview {
+    val differences = map { it.feet - shiftFeet }
+    return MarkPreview(differences.count { abs(it) <= 1e-9 },
+        differences.count { it > 1e-9 }, differences.count { it < -1e-9 })
+}
+
+internal fun RunUpView.markSeries() = shots.groupBy {
+    Triple(it.sourceId, it.ref?.ownerId, it.seriesLabel)
+}.values.toList()
+
 object RunUpTarget {
     /** Смещение меньше этого (в стопах) — отметку не двигать. */
     const val TOLERANCE = 0.25
@@ -100,7 +121,7 @@ object RunUpTarget {
 
     /** Тренировки и старты с отметками, новые сверху. */
     fun sessions(shots: List<RunUpShot>): List<RunUpSession> =
-        shots.groupBy { it.sourceId }.map { (id, list) -> RunUpSession(id, list.first().sourceLabel, list.first().date, list.size, list.first().competition) }
+        shots.groupBy { it.sourceId }.map { (id, list) -> RunUpSession(id, list.first().sourceLabel, list.maxOf { it.date }, list.size, list.first().competition) }
             .sortedByDescending { it.date }
 
     /** Попытки выбранного охвата; null — попыток нет. */
@@ -150,26 +171,80 @@ object RunUpTarget {
 
 // ======================================================================= виджет
 
-/** Что показывает виджет на рабочем столе: ближайший старт, результат последнего старта и рекорд. Сохраняется приложением. */
+private const val QUALIFIER = "Квалификация"
+
+/** Один день может включать два отдельных выступления. Время — местное, как в карточке старта. */
+data class WidgetStart(
+    val name: String,
+    val date: Long,
+    val time: String?,
+    val place: String?,
+    val stage: String?
+) {
+    fun daysLeft(now: Long): Int = Math.round((date - startOfDay(now)) / DAY.toDouble()).toInt()
+}
+
+private fun Competition.widgetStarts(): List<WidgetStart> {
+    fun String?.clean() = this?.trim()?.takeIf { it.isNotEmpty() }
+    val venue = address.clean() ?: location.clean()
+    val parts = venue.orEmpty().split(',').mapNotNull { it.clean() }
+        .dropWhile { it.equals(country.clean(), ignoreCase = true) }
+    val place = parts.joinToString(", ").clean()
+        ?: listOfNotNull(city.clean(), streetAndNumber.clean()).joinToString(", ").clean()
+    fun entry(day: Long, time: String?, stage: String?) =
+        WidgetStart(name, startOfDay(day), time.clean(), place, stage)
+
+    return buildList {
+        if (hasQualification && qualificationDate != null) {
+            add(entry(qualificationDate, qualificationTime, QUALIFIER))
+        }
+        if ((!hasQualification || qualifiedForFinal) && finalDate != null) {
+            add(entry(finalDate, finalTime.clean() ?: eventTime, if (hasQualification) "Финал" else null))
+        }
+        // Старые записи без расписания отдельных этапов.
+        if (isEmpty()) add(entry(date, eventTime, null))
+    }
+}
+
 data class WidgetSnapshot(
-    val startName: String?,
-    val startDate: Long?,
+    val starts: List<WidgetStart>,
     val lastStart: String?,
     val record: String?
 ) {
-    /** Дней до старта на дату [now]; null — старта нет или он прошёл. */
-    fun daysLeft(now: Long): Int? = startDate?.let { Math.round((startOfDay(it) - startOfDay(now)) / DAY.toDouble()).toInt() }?.takeIf { it >= 0 }
+    /** Прошедший этап не закрывает следующий. Без времени выступление актуально весь день. */
+    fun next(now: Long): WidgetStart? {
+        val today = startOfDay(now)
+        val clock = SimpleDateFormat("HH:mm", Locale.US).format(Date(now))
+        return starts.firstOrNull { start ->
+            start.date > today || (start.date == today && (start.time == null || start.time >= clock))
+        }
+    }
+
+    fun daysLeft(now: Long): Int? = next(now)?.daysLeft(now)
 
     companion object {
-        fun of(records: List<RecordSummary>, competitions: List<Competition>, now: Long): WidgetSnapshot {
+        fun schedule(competitions: List<Competition>, now: Long): List<WidgetStart> {
             val today = startOfDay(now)
-            val next = competitions
+            return competitions.asSequence()
                 .filter { it.phase(today) != CompetitionPhase.PAST }
-                .mapNotNull { start -> start.performanceDates().firstOrNull { it >= today }?.let { start to it } }
-                .minByOrNull { it.second }
+                .flatMap { it.widgetStarts().asSequence() }
+                .filter { it.date >= today }
+                // При неизвестном времени квалификации не подставляем вместо неё финал того же дня.
+                .sortedWith(compareBy<WidgetStart> { it.date }.thenBy {
+                    it.time ?: if (it.stage == QUALIFIER) "" else "24:00"
+                })
+                .toList()
+        }
+
+        fun of(records: List<RecordSummary>, competitions: List<Competition>, now: Long): WidgetSnapshot {
+            val starts = schedule(competitions, now)
             val best = RecordInsights.mainJumpSplit(records).first
             val last = PrepAnalysis.starts(competitions, now).firstOrNull()
-            return WidgetSnapshot(next?.first?.name, next?.second, last?.let { formatRecordValue(it.result, ResultUnit.M) }, best?.let { formatRecordValue(it.best, it.unit) })
+            return WidgetSnapshot(
+                starts,
+                last?.let { formatRecordValue(it.result, ResultUnit.M) },
+                best?.let { formatRecordValue(it.best, it.unit) }
+            )
         }
     }
 }

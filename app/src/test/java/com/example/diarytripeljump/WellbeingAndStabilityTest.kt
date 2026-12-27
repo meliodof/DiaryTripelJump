@@ -35,4 +35,27 @@ class WellbeingAndStabilityTest {
         assertEquals(listOf(3.0), series.last().samples.flatMap { it.values })
         assertEquals(0, wellbeingSeries(listOf(DailyWellbeing(1L, null, null, "Отдых"))).size)
     }
+
+    @Test fun movingStartAwayReducesOverstepsWithoutChangingSavedMarks() {
+        val marks = listOf(-0.5, 0.0, 0.5, 0.5).map { RunUpShot(1L, it, false) }
+        assertEquals(MarkPreview(2, 0, 2), marks.previewMark(0.5))
+        assertEquals(MarkPreview(1, 3, 0), marks.previewMark(-0.5))
+        assertEquals(MarkPreview(1, 2, 1), marks.previewMark(0.0))
+    }
+
+    @Test fun qualificationAndFinalRemainSeparateEvenOnOneDay() {
+        val meet = Competition(id = 7, name = "Кубок", date = 100L, hasQualification = true,
+            qualificationRunUpJson = RunUp.encodeAll(listOf(RunUpAttempt(boardFeet = -0.5))),
+            runUpJson = RunUp.encodeAll(listOf(RunUpAttempt(boardFeet = 0.5))))
+        val view = RunUpTarget.build(runUpShots(emptyList(), listOf(meet)), RunUpScope.Session("c:7"), 101L)!!
+        assertEquals(listOf("Квалификация", "Финал"), view.markSeries().map { it.first().seriesLabel })
+        assertEquals(listOf(0, 1), view.markSeries().map { it.previewMark(0.0).fouls })
+    }
+
+    @Test fun repeatedExercisesAreDifferentSeries() {
+        val shots = listOf(11L, 12L).map { id ->
+            RunUpShot(1L, 0.0, false, "t:5", ref = AttemptRef(false, id, "0"), seriesLabel = TripleJump.FULL)
+        }
+        assertEquals(2, RunUpTarget.build(shots, RunUpScope.Last, 2L)!!.markSeries().size)
+    }
 }

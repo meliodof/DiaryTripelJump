@@ -200,6 +200,14 @@ class DiaryViewModel(
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, AppSharing, emptyList())
 
     private val demoDiary = preferences.useDemoData
+    private val _correctionPlan = MutableStateFlow(preferences.correctionPlan(demoDiary))
+    internal val correctionPlan = _correctionPlan.asStateFlow()
+
+    internal fun setCorrectionPlan(plan: CorrectionPlan?) {
+        preferences.saveCorrectionPlan(demoDiary, plan)
+        _correctionPlan.value = plan
+    }
+
     private val _comparisonMetrics = MutableStateFlow(preferences.comparisonMetrics(demoDiary))
     val comparisonMetrics = _comparisonMetrics.asStateFlow()
 
@@ -370,7 +378,7 @@ class DiaryViewModel(
      */
     @OptIn(kotlinx.coroutines.FlowPreview::class)
     val widgetSnapshot: Flow<WidgetSnapshot> =
-        combine(records, allCompetitions) { r, c -> WidgetSnapshot.of(r, c, System.currentTimeMillis()) }
+        combine(records, allCompetitionsRows) { r, c -> WidgetSnapshot.of(r, c, System.currentTimeMillis()) }
             .debounce(1_500)
             .distinctUntilChanged()
 

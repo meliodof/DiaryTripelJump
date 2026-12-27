@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -160,7 +159,7 @@ fun SettingsScreen(
                         ProfileOptionRow(
                             icon = Icons.Default.Science,
                             title = "Открыть демо-дневник",
-                            subtitle = "Посмотреть все функции на готовых данных; вернуться можно в любой момент",
+                            subtitle = "Тренировки, самочувствие, разбег и старты за год. Ваш дневник хранится отдельно.",
                             onClick = onOpenDemo
                         )
                     }
@@ -177,14 +176,13 @@ fun SettingsScreen(
                         onClick = { viewModel.toggleTheme() },
                         trailing = { Switch(checked = isDarkTheme, onCheckedChange = { viewModel.toggleTheme() }) }
                     )
-                    HorizontalDivider(modifier = Modifier.padding(start = 70.dp), color = cs.outlineVariant)
                     ProfileOptionRow(
                         icon = Icons.Default.Palette,
                         title = "Своя расцветка",
-                        subtitle = if (customPalette == null) "Стандартные цвета" else "Свои цвета",
+                        subtitle = if (customPalette == null) "Стандартные цвета приложения и виджета"
+                            else "Свои цвета приложения и виджета",
                         onClick = { showPaletteDialog = true }
                     )
-                    HorizontalDivider(modifier = Modifier.padding(start = 70.dp), color = cs.outlineVariant)
                     ProfileOptionRow(
                         icon = Icons.Default.GridView,
                         title = "Узор фона",
@@ -203,7 +201,6 @@ fun SettingsScreen(
                         subtitle = "На примере демо-дневника, ваши данные не изменятся",
                         onClick = onStartTutorial
                     )
-                    HorizontalDivider(modifier = Modifier.padding(start = 70.dp), color = cs.outlineVariant)
                     ProfileOptionRow(
                         icon = Icons.Default.Lightbulb,
                         title = "Подсказки по разделам",
@@ -225,7 +222,6 @@ fun SettingsScreen(
                         subtitle = "Файл со всеми тренировками, стартами и рекордами",
                         onClick = { exportLauncher.launch(DiaryBackup.suggestedFileName()) }
                     )
-                    HorizontalDivider(modifier = Modifier.padding(start = 70.dp), color = cs.outlineVariant)
                     ProfileOptionRow(
                         icon = Icons.Default.Download,
                         title = "Восстановить из копии",

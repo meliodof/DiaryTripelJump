@@ -3,6 +3,7 @@ package com.example.diarytripeljump
 import com.example.diarytripeljump.data.*
 import com.example.diarytripeljump.data.analytics.dailyPoints
 import com.example.diarytripeljump.data.analytics.detailsFor
+import com.example.diarytripeljump.data.analytics.jumpOverlayOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -49,6 +50,21 @@ class PreparationTest {
         val stats = PrepAnalysis.period(t0, t0 + 6 * day, emptyList(), emptyList(), series)
         assertEquals(2, stats.metrics.size)
         assertEquals(14.20, stats.metrics.single { it.id == competition.id }.best, 1e-9)
+    }
+
+    @Test
+    fun overlayOptionsExcludeCurrentSeriesAndKeepBothShortApproaches() {
+        val full = AnalyticsSeries("rec:full", TripleJump.FULL, "м", SeriesGroup.EXERCISE, false,
+            listOf(SeriesSample(t0, listOf(14.10))))
+        val short = full.copy(id = "rec:short", title = TripleJump.SHORT)
+        val spikes = short.copy(id = "rec:spikes", title = TripleJump.SHORT + RecordsEngine.spikesSuffix(true))
+        val start = full.copy(id = PrepAnalysis.COMPETITION_JUMP, title = TripleJump.CATEGORY, group = SeriesGroup.START)
+        val run = full.copy(id = "rec:run", title = "Бег 30 м", unit = "сек")
+        val options = listOf(full, short, spikes, start, run, short)
+        assertEquals(listOf(full, short, spikes, start), run.jumpOverlayOptions(options))
+        assertEquals(listOf(full, spikes, start), short.jumpOverlayOptions(options))
+        assertEquals(listOf(full, short, spikes), start.jumpOverlayOptions(options))
+        assertTrue(full.jumpOverlayOptions(listOf(run, full)).isEmpty())
     }
 
     @Test

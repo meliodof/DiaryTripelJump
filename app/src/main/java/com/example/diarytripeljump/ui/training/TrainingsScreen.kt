@@ -863,7 +863,6 @@ private fun ExerciseResultDetailsDialog(
                     }
                 }
                 if (record != null) {
-                    HorizontalDivider(color = cs.outlineVariant)
                     Text(
                         text = if (best != null && best == record.best) "Это рекорд упражнения"
                         else "Рекорд упражнения: ${formatRecordValue(record.best, record.unit)}",
@@ -1017,7 +1016,6 @@ fun TrainingSessionCard(
                     modifier = Modifier.padding(end = 12.dp, top = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    HorizontalDivider(color = cs.outlineVariant)
 
                     Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
                         .clickable { isExpanded = !isExpanded }.heightIn(min = 48.dp),

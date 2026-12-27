@@ -7,10 +7,11 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
-    <!-- виджет на рабочем столе -->
-    <color name="widget_bg_start">#FF2A1F33</color>
-    <color name="widget_bg_end">#FF3D1B36</color>
-    <color name="widget_text">#FFFFFFFF</color>
-    <color name="widget_text_dim">#B3FFFFFF</color>
-    <color name="widget_accent">#FFFF4FA3</color>
+    <!-- Виджет рабочего стола -->
+    <color name="widget_bg_start">#101F42</color>
+    <color name="widget_bg_end">#062C36</color>
+    <color name="widget_text">#FFFFFF</color>
+    <color name="widget_accent">#62F2DE</color>
+    <color name="widget_sky">#8DD9FF</color>
+    <color name="widget_ink">#062333</color>
 </resources>

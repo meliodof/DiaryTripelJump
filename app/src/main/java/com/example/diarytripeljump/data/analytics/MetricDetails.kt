@@ -16,6 +16,10 @@ internal data class MetricDetails(
     val count: Int
 )
 
+/** Текущий ряд уже есть на графике. Варианты с разной обувью имеют разные ключи. */
+internal fun AnalyticsSeries.jumpOverlayOptions(available: List<AnalyticsSeries>): List<AnalyticsSeries> =
+    available.filter { it.id != id && PrepAnalysis.jumpSource(it) != null }.distinctBy { it.id }
+
 internal fun AnalyticsSeries.detailsFor(from: Long, endExclusive: Long): MetricDetails {
     val entries = samples.filter { it.date in from until endExclusive && it.values.isNotEmpty() }.sortedBy { it.date }
     val trend = entries.map { sample ->

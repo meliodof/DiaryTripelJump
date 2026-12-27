@@ -2,8 +2,6 @@ package com.example.diarytripeljump.ui.analytics
 
 import com.example.diarytripeljump.ui.components.CardTextSpacing
 import com.example.diarytripeljump.presentation.DiaryViewModel
-import com.example.diarytripeljump.ui.help.HelpIconButton
-import com.example.diarytripeljump.ui.help.rememberHelp
 
 import com.example.diarytripeljump.ui.components.ExpandableTextField
 import androidx.compose.foundation.background
@@ -28,12 +26,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.diarytripeljump.ui.components.SegmentedControl
+import com.example.diarytripeljump.data.RunUpView
+import com.example.diarytripeljump.data.markSeries
+import com.example.diarytripeljump.data.previewMark
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -104,11 +104,7 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
     }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад") }
-            Text("Попадания на разбеге", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            HelpIconButton(onClick = rememberHelp(HelpTopic.F_RUNUP_TARGET), id = "runup.help")
-        }
+        AnalyticsHeader("Попадания на разбеге", HelpTopic.F_RUNUP_TARGET, "runup.help", onBack)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
@@ -130,25 +126,25 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                 val stats = remember(view) { view.stability() }
                 fun number(value: Double) = String.format(Locale("ru"), "%.2f", value)
                 AppCard {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = CardTextSpacing) {
                         Text("Стабильность разбега", style = MaterialTheme.typography.titleMedium)
-                        Text(stats.spread?.let { "Разброс · " + number(it) + " ст." }
-                            ?: "Для оценки разброса нужны хотя бы две отметки.")
-                        Text("Среднее расстояние до линии · " + number(stats.meanDistance) + " ст.")
-                        Text("Заступы · " + view.fouls + " из " + view.shots.size +
-                            String.format(Locale("ru"), " (%.1f %%)", stats.foulPercent))
-                        Text("Чем меньше разброс, тем стабильнее постановка стопы. Нулевой разброс возможен и при одинаковых заступах.",
+                        Text(scopeLabel, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                        Fact("Разброс", stats.spread?.let { number(it) + " ст." } ?: "Нужны две отметки")
+                        Fact("Среднее расстояние до линии", number(stats.meanDistance) + " ст.")
+                        Fact("Заступы", view.fouls.toString() + " из " + view.shots.size +
+                            String.format(Locale("ru"), " (%.1f %%)", stats.foulPercent))
+                        Text("Разброс показывает повторяемость. Даже при нулевом разбросе все попытки могут быть заступами.",
                             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        if (scope == RunUpScope.Last || scope is RunUpScope.Session) {
+                            MarkCorrection(view)
+                        }
                     }
                 }
             }
             item(key = "target") {
                 AppCard {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            scopeLabel + (view?.let { " · ${it.shots.size} ${pluralRu(it.shots.size, "попытка", "попытки", "попыток")}" } ?: ""),
-                            style = MaterialTheme.typography.titleSmall, color = cs.onSurface
-                        )
+                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Постановка стопы", style = MaterialTheme.typography.titleMedium)
                         if (view == null) {
                             Text(
                                 if (shots.isEmpty()) "Попыток с отметкой попадания в брусок пока нет." else "В этом охвате попыток с отметкой нет.",
@@ -156,6 +152,8 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                             )
                             return@Column
                         }
+                        Text("${view.shots.size} ${pluralRu(view.shots.size, "попытка", "попытки", "попыток")}",
+                            style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                         val placed = remember(view) { RunUpTarget.stacks(view.shots) }
                         // кусок дорожки: от −span до +span стоп, не меньше ±2 стоп, кратно половине стопы
                         val span = remember(view) { max(2.0, ceil((view.shots.maxOf { abs(it.feet) } + 0.5) * 2) / 2) }
@@ -178,15 +176,15 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                         }
                         picked?.let { s ->
                             val hitsHere = view.shots.count { it.feet == s.feet }
-                            Text(
-                                "В это место — $hitsHere ${pluralRu(hitsHere, "попадание", "попадания", "попаданий")}. Последнее:",
-                                style = MaterialTheme.typography.titleSmall, color = cs.onSurface
-                            )
-                            Text(
-                                "${dayLabel(s.date)} · ${s.sourceLabel.substringBefore(',').removePrefix("Тренировка ").let { if (s.competition) it else "тренировка" }} · " +
-                                    RunUp.describe(RunUpAttempt(boardFeet = s.feet)),
-                                style = MaterialTheme.typography.bodyMedium, color = cs.onSurface
-                            )
+                            Text("Последняя попытка в этой точке", style = MaterialTheme.typography.titleSmall)
+                            Column(verticalArrangement = CardTextSpacing) {
+                                Text(s.sourceLabel, style = MaterialTheme.typography.bodyMedium)
+                                if (s.seriesLabel.isNotBlank()) {
+                                    Text(s.seriesLabel, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                                }
+                            }
+                            Fact("Положение стопы", RunUp.describe(RunUpAttempt(boardFeet = s.feet)))
+                            Fact("Попаданий в эту точку", hitsHere.toString())
                             if (!s.note.isNullOrBlank()) {
                                 Text("«${s.note}»", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                             }
@@ -198,10 +196,9 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                                 }
                             }
                         }
-                        Text(
-                            "Попал ${view.hits} · заступ ${view.fouls} · недоступ ${view.shorts}",
-                            style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant
-                        )
+                        Fact("Точно", view.hits.toString())
+                        Fact("Заступы", view.fouls.toString())
+                        Fact("Недоступы", view.shorts.toString())
                     }
                 }
             }
@@ -219,7 +216,10 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                         Text(if (chooseStart) "Нет соревнований с отметками на бруске." else "Нет тренировок с отметками на бруске.")
                     }
                     items(filtered, key = { it.id }) { s ->
-                        Column(modifier = Modifier.fillMaxWidth().clickable { scope = RunUpScope.Session(s.id); choosingSession = false }.padding(vertical = 10.dp), verticalArrangement = CardTextSpacing) {
+                        Column(modifier = Modifier.fillMaxWidth().clickable {
+                            scope = RunUpScope.Session(s.id)
+                            choosingSession = false
+                        }.padding(vertical = 12.dp), verticalArrangement = CardTextSpacing) {
                             Text(s.label, style = MaterialTheme.typography.bodyLarge, fontWeight = if (s.competition) FontWeight.Medium else FontWeight.Normal)
                             Text("${s.shots} ${pluralRu(s.shots, "попытка", "попытки", "попыток")} с отметкой", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                         }
@@ -269,5 +269,35 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
             scope = RunUpScope.Period(minOf(from, to), maxOf(from, to))
             periodFrom = null
         }
+    }
+}
+
+@Composable
+private fun MarkCorrection(view: RunUpView) {
+    val groups = remember(view) { view.markSeries() }
+    var expanded by remember(view) { mutableStateOf(false) }
+    var index by remember(view) { mutableStateOf(0) }
+    val series = groups[index]
+    var choice by remember(series) { mutableStateOf(1) }
+    Disclosure("Проверить сдвиг отметки", expanded) { expanded = !expanded }
+    if (!expanded) return
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (groups.size > 1) {
+            SegmentedControl(groups.mapIndexed { i, group ->
+                (i + 1).toString() + " · " + group.first().seriesLabel.ifBlank { "Серия" }
+            }, index, onSelect = { index = it })
+        }
+        Text("Что изменилось бы при том же ритме и длине шагов?",
+            style = MaterialTheme.typography.titleSmall)
+        SegmentedControl(listOf("Ближе на ½ стопы", "Как было", "Дальше на ½ стопы"),
+            choice, onSelect = { choice = it })
+        val before = remember(series) { series.previewMark(0.0) }
+        val after = remember(series, choice) { series.previewMark((choice - 1) * 0.5) }
+        fun change(a: Int, b: Int) = if (choice == 1) a.toString() else "$a → $b"
+        Fact("Точно", change(before.hits, after.hits))
+        Fact("Заступы", change(before.fouls, after.fouls))
+        Fact("Недоступы", change(before.shorts, after.shorts))
+        Text("Ближе или дальше — относительно бруска. Расчёт не меняет отметку и результаты в дневнике.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

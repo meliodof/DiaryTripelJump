@@ -19,6 +19,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.example.diarytripeljump.ui.theme.DiaryTripelJumpTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val app: TripleJumpApplication get() = application as TripleJumpApplication
@@ -59,6 +61,11 @@ class MainActivity : ComponentActivity() {
                     )
                 )
                 onDispose { }
+            }
+
+            // Смена оформления не меняет данные дневника и не вызывает эмиссию widgetSnapshot.
+            LaunchedEffect(darkTheme, customPalette) {
+                withContext(Dispatchers.IO) { DiaryWidget.refreshAppearance(applicationContext) }
             }
 
             // виджет показывает только свой дневник: в демо-режиме его данные не меняются

@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -99,7 +98,6 @@ fun BodyHistoryDialog(
                 if (dateError != null) Text(dateError, style = MaterialTheme.typography.bodySmall, color = cs.error)
 
                 if (entries.isNotEmpty()) {
-                    HorizontalDivider(color = cs.outlineVariant)
                     Text("История", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
                     Column(modifier = Modifier.heightIn(max = 320.dp)) {
                         entries.reversed().forEachIndexed { i, m ->

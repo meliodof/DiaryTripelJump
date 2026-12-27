@@ -54,7 +54,6 @@ import com.example.diarytripeljump.ui.theme.extraColors
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -596,7 +595,6 @@ private fun ComplexCard(complex: ComplexUi, onEdit: () -> Unit, onReorder: (List
                 )
             }
             if (complex.exercises.isNotEmpty()) {
-                HorizontalDivider(modifier = Modifier.padding(top = 8.dp, end = 12.dp), color = cs.outlineVariant)
                 ComplexMembers(
                     exercises = complex.exercises,
                     onReorder = onReorder,

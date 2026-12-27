@@ -131,4 +131,37 @@ class DiaryStorageTest {
             db.close()
         }
     }
+
+    @Test fun demoHasCompleteTrainingAndCompetitionExamples() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, TripleJumpDatabase::class.java).build()
+        try {
+            val repo = diaryRepository(db)
+            val seed = SeedDatabase(repo)
+            seed.seedDemoData()
+            val rows = repo.getAllTrainingsWithExercises().first()
+            val exercises = rows.flatMap { it.exerciseResults }
+            assertTrue(rows.any { it.training.completed == false && !it.training.customName.isNullOrBlank() })
+            assertTrue(exercises.any { it.resultUnit == ResultUnit.NONE })
+            assertTrue(exercises.any { it.strengthMode == StrengthMode.MAXIMUM })
+            val loads = exercises.filter { it.strengthMode == StrengthMode.VOLUME }
+            assertTrue(loads.isNotEmpty() && loads.all { it.volumeKg() != null })
+            assertEquals(setOf(true, false), exercises.filter { it.exerciseName == TripleJump.SHORT }.map { it.inSpikes }.toSet())
+            assertTrue(repo.wellbeing().first().isNotEmpty())
+            assertTrue(repo.getRunUpMeasurements().first().isNotEmpty())
+            val meets = repo.getAllCompetitions().first()
+            val finished = meets.first { it.hasQualification && it.status == CompetitionStatus.COMPLETED }
+            assertTrue(finished.performanceDates().size == 2)
+            assertEquals(3, RunUp.decode(finished.qualificationRunUpJson).size)
+            assertEquals(6, RunUp.decode(finished.runUpJson).size)
+            assertTrue(meets.any { it.status == CompetitionStatus.UPCOMING && it.runUpJson == null })
+            val shots = runUpShots(emptyList(), listOf(finished))
+            assertEquals(2, shots.count { it.feet > 0 })
+            assertTrue(shots.any { !it.note.isNullOrBlank() })
+            seed.seedIfEmpty()
+            assertEquals(rows.size, repo.getAllTrainingsWithExercises().first().size)
+            assertEquals(meets.size, repo.getAllCompetitions().first().size)
+        } finally {
+            db.close()
+        }
+    }
 }

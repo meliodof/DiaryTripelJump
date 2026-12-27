@@ -54,6 +54,7 @@ class TripleJumpApplication : Application() {
             applicationScope.launch {
                 // демо-база прежней версии набора (например, за 3 месяца) создаётся заново
                 if (preferences.demoSeedVersion < DEMO_SEED_VERSION) {
+                    preferences.saveCorrectionPlan(true, null)
                     db.clearAllTables()
                     seed.seedDemoData()
                     preferences.demoSeedVersion = DEMO_SEED_VERSION
@@ -69,6 +70,7 @@ class TripleJumpApplication : Application() {
         if (!isDemo) return
         val db = database
         val seed = SeedDatabase(repository)
+        preferences.saveCorrectionPlan(true, null)
         applicationScope.launch {
             db.clearAllTables()
             seed.seedDemoData()

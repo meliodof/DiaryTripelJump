@@ -32,17 +32,16 @@ import java.util.*
 import androidx.compose.foundation.border
 import com.example.diarytripeljump.data.TrainingPeriod
 import com.example.diarytripeljump.data.PeriodRules
-import androidx.compose.ui.graphics.drawscope.Stroke
 import com.example.diarytripeljump.data.startOfDay
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Rect as GeoRect
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -392,7 +391,32 @@ internal fun formatDayTitle(millis: Long): String {
         .replaceFirstChar { it.uppercase() }
 }
 
+private const val PeriodTint = 0.18f
+
+/** Одна заливка на непрерывную часть недели, без швов между соседними днями. */
+private fun Modifier.periodBackground(days: List<TrainingPeriod?>): Modifier = drawBehind {
+    val cellWidth = size.width / days.size
+    val inset = 1.5.dp.toPx()
+    var start = 0
+    while (start < days.size) {
+        val period = days[start]
+        var end = start + 1
+        while (end < days.size && days[end] == period) end++
+        if (period != null) {
+            val left = if (layoutDirection == LayoutDirection.Ltr) start else days.size - end
+            drawRoundRect(
+                color = parseHexColor(period.colorHex).copy(alpha = PeriodTint),
+                topLeft = Offset(left * cellWidth + inset, 0f),
+                size = Size(((end - start) * cellWidth - 2 * inset).coerceAtLeast(0f), size.height),
+                cornerRadius = CornerRadius(14.dp.toPx())
+            )
+        }
+        start = end
+    }
+}
+
 /** Календарь месяца: крупные ячейки (≈48dp), индикаторы тренировок, пропусков и стартов. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CompactTrainingCalendarWidget(
     currentMonth: Calendar,
@@ -434,6 +458,7 @@ fun CompactTrainingCalendarWidget(
     // Границы периодов — по началу дня, чтобы сравнение было по датам, а не по времени
     val periodRanges = remember(periods) {
         periods.map { Triple(it, startOfDay(it.startDate), startOfDay(it.endDate)) }
+            .sortedWith(compareBy<Triple<TrainingPeriod, Long, Long>> { it.third - it.second }.thenByDescending { it.second })
     }
     val monthPeriods = remember(periods, currentMonth.timeInMillis) {
         val first = (currentMonth.clone() as Calendar).apply {
@@ -465,6 +490,15 @@ fun CompactTrainingCalendarWidget(
         cells.chunked(7)
     }
 
+    // Вложенный период определяет фон, более длинные отмечаем в углу дня.
+    val periodsByWeek = remember(weeks, periodRanges) {
+        weeks.map { week ->
+            week.map { day ->
+                val date = day?.let { startOfDay(it.timeInMillis) }
+                periodRanges.filter { (_, start, end) -> date != null && date in start..end }
+            }
+        }
+    }
     val isCurrentMonth = remember(currentMonth.timeInMillis) {
         val now = Calendar.getInstance()
         now.get(Calendar.YEAR) == currentMonth.get(Calendar.YEAR) &&
@@ -524,8 +558,10 @@ fun CompactTrainingCalendarWidget(
                 }
             }
 
-            weeks.forEach { week ->
-                Row(modifier = Modifier.fillMaxWidth()) {
+            weeks.forEachIndexed { weekIndex, week ->
+                val weekPeriods = periodsByWeek[weekIndex]
+                val backgrounds = weekPeriods.map { it.firstOrNull()?.first }
+                Row(modifier = Modifier.fillMaxWidth().periodBackground(backgrounds)) {
                     week.forEachIndexed { column, dayCal ->
                         if (dayCal == null) {
                             Spacer(modifier = Modifier.weight(1f))
@@ -539,21 +575,14 @@ fun CompactTrainingCalendarWidget(
                             val pending = key in pendingKeys
                             val hasSkipped = key in skippedKeys
 
-                            // Периоды могут вкладываться: «главный» — самый короткий, остальные — тонкие полоски снизу
-                            val covering = periodRanges.filter { (_, st, en) -> dayStart in st..en }
-                            val period = covering.minWithOrNull(
-                                compareBy<Triple<TrainingPeriod, Long, Long>> { it.third - it.second }.thenByDescending { it.second }
-                            )
-                            val otherPeriods = covering.filter { it !== period }.take(2)
-                            val periodColor = period?.let { parseHexColor(it.first.colorHex) }
-                            val isPeriodStart = period != null && dayStart == period.second
-                            val isPeriodEnd = period != null && dayStart == period.third
-                            val isEdge = isPeriodStart || isPeriodEnd
+                            val covering = weekPeriods[column]
+                            val period = covering.firstOrNull()
+                            val isEdge = dayStart == period?.second || dayStart == period?.third
                             val canDrag = onMoveDay != null && (hasTraining || pending || hasSkipped)
                             val isDragSource = dragFrom == dayStart
                             val isDropTarget = dropTarget == dayStart && dragFrom != dayStart
 
-                            val dotOnSelected = Color.White
+                            val dotOnSelected = cs.onPrimary
                             var circleModifier = Modifier
                                 .fillMaxSize()
                                 .padding(3.dp)
@@ -598,63 +627,12 @@ fun CompactTrainingCalendarWidget(
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
-                                // Период — обводка без заливки: сплошной контур через неделю,
-                                // скругляется на днях начала и окончания периода
-                                if (periodColor != null) {
-                                    Canvas(modifier = Modifier.fillMaxSize()) {
-                                        val stroke = 1.6.dp.toPx()
-                                        val bandH = size.height * 0.78f
-                                        val top = (size.height - bandH) / 2 + stroke / 2
-                                        val bottom = top + bandH - stroke
-                                        val r = (bottom - top) / 2
-                                        val inset = 3.dp.toPx() + stroke / 2
-                                        val left = if (isPeriodStart) inset else 0f
-                                        val right = if (isPeriodEnd) size.width - inset else size.width
-                                        val outline = Path()
-                                        when {
-                                            isPeriodStart && isPeriodEnd ->
-                                                outline.addRoundRect(RoundRect(left, top, right, bottom, CornerRadius(r)))
-                                            isPeriodStart -> {
-                                                outline.moveTo(right, top)
-                                                outline.lineTo(left + r, top)
-                                                outline.arcTo(GeoRect(left, top, left + 2 * r, bottom), 270f, -180f, false)
-                                                outline.lineTo(right, bottom)
-                                            }
-                                            isPeriodEnd -> {
-                                                outline.moveTo(left, top)
-                                                outline.lineTo(right - r, top)
-                                                outline.arcTo(GeoRect(right - 2 * r, top, right, bottom), 270f, 180f, false)
-                                                outline.lineTo(left, bottom)
-                                            }
-                                            else -> {
-                                                outline.moveTo(0f, top)
-                                                outline.lineTo(size.width, top)
-                                                outline.moveTo(0f, bottom)
-                                                outline.lineTo(size.width, bottom)
-                                            }
-                                        }
-                                        drawPath(outline, periodColor, style = Stroke(width = stroke))
-                                    }
-                                }
-                                // Внешние (вложенные) периоды — непрерывные линии снизу ячейки
-                                if (otherPeriods.isNotEmpty()) {
-                                    Column(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                                    ) {
-                                        otherPeriods.forEach { (p, st, en) ->
-                                            Box(
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .height(3.dp)
-                                                    .padding(
-                                                        start = if (dayStart == st) 6.dp else 0.dp,
-                                                        end = if (dayStart == en) 6.dp else 0.dp
-                                                    )
-                                                    .background(parseHexColor(p.colorHex).copy(alpha = 0.8f))
-                                            )
+                                if (covering.size > 1) {
+                                    Column(Modifier.align(Alignment.TopStart).padding(start = 4.dp, top = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        covering.drop(1).take(2).forEach { (outer, _, _) ->
+                                            Box(Modifier.size(5.dp).background(parseHexColor(outer.colorHex),
+                                                RoundedCornerShape(1.dp)))
                                         }
                                     }
                                 }
@@ -701,19 +679,16 @@ fun CompactTrainingCalendarWidget(
                 }
             }
 
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                color = cs.outlineVariant
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
                 LegendItem(color = cs.primary, label = "Выполнена")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(8.dp).border(1.dp, cs.onSurface, CircleShape))
-                    Text(" В плане / идёт", style = MaterialTheme.typography.labelSmall)
+                    Text(" В плане / идёт", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
                 LegendItem(color = cs.error, label = "Пропуск")
                 LegendItem(color = cs.tertiary, label = "Старт")
@@ -723,24 +698,26 @@ fun CompactTrainingCalendarWidget(
                     color = cs.tertiary, modifier = Modifier.padding(horizontal = 8.dp))
             }
             if (monthPeriods.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     monthPeriods.forEach { period ->
-                        LegendItem(color = parseHexColor(period.colorHex), label = period.name)
+                        val tint = parseHexColor(period.colorHex)
+                        Row(Modifier.background(tint.copy(alpha = PeriodTint), MaterialTheme.shapes.small)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(9.dp).background(tint, RoundedCornerShape(2.dp)))
+                            Text(period.name, style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
+                        }
                     }
-                    if (monthPeriods.size > 1) {
-                        Text(
-                            text = "линия снизу — внешний период",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cs.onSurfaceVariant
-                        )
-                    }
+                }
+                if (periodsByWeek.any { week -> week.any { it.size > 1 } }) {
+                    Text("Квадрат в углу дня обозначает внешний период.",
+                        modifier = Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant)
                 }
             }
         }

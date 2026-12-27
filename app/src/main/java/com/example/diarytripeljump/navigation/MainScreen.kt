@@ -2,6 +2,7 @@ package com.example.diarytripeljump.navigation
 
 import com.example.diarytripeljump.presentation.DiaryViewModel
 import com.example.diarytripeljump.ui.analytics.AnalyticsScreen
+import com.example.diarytripeljump.ui.analytics.CorrectionScreen
 import com.example.diarytripeljump.ui.analytics.PreparationScreen
 import com.example.diarytripeljump.ui.analytics.RunUpScreen
 import com.example.diarytripeljump.ui.analytics.VisualizationScreen
@@ -98,6 +99,7 @@ object Routes {
     const val ANALYTICS = "analytics"
     const val VISUALIZATION = "analytics/visualization"
     const val PREPARATION = "analytics/preparation"
+    const val CORRECTION = "analytics/correction"
     const val RUNUP = "analytics/runup"
 }
 
@@ -295,8 +297,18 @@ fun MainScreen(
                             onOpenProfile = onOpenProfile,
                             onOpenVisualization = { navController.navigate(Routes.VISUALIZATION) { launchSingleTop = true } },
                             onOpenPreparation = { navController.navigate(Routes.PREPARATION) { launchSingleTop = true } },
+                            onOpenCorrection = { navController.navigate(Routes.CORRECTION) { launchSingleTop = true } },
                             onOpenRunUp = { navController.navigate(Routes.RUNUP) { launchSingleTop = true } }
                         )
+                    }
+                    composable(
+                        route = Routes.CORRECTION,
+                        enterTransition = { slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(250)) + fadeIn(tween(250)) },
+                        exitTransition = { fadeOut(tween(TAB_EXIT_MS)) },
+                        popEnterTransition = { fadeIn(tween(TAB_ENTER_MS)) },
+                        popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(250)) + fadeOut(tween(250)) }
+                    ) {
+                        CorrectionScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
                     }
                     composable(
                         route = Routes.RUNUP,

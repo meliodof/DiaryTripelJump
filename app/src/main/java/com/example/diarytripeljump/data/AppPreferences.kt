@@ -84,6 +84,26 @@ class AppPreferences(context: Context) {
     fun saveComparisonMetrics(demo: Boolean, ids: List<String>) =
         saveOrder(comparisonKey(demo) + "_ordered", ids)
 
+    private fun controlKey(demo: Boolean) = if (demo) "correction_demo" else "correction_own"
+
+    internal fun correctionPlan(demo: Boolean): CorrectionPlan? {
+        val saved = prefs.getString(controlKey(demo), null) ?: return null
+        return runCatching {
+            val json = org.json.JSONObject(saved)
+            CorrectionPlan(json.getString("id"), json.getString("title"), json.getString("unit"),
+                json.getBoolean("lower"), json.getDouble("baseline"), json.getLong("day"), json.getString("action"))
+        }.getOrNull()
+    }
+
+    internal fun saveCorrectionPlan(demo: Boolean, plan: CorrectionPlan?) {
+        val saved = plan?.let {
+            org.json.JSONObject().put("id", it.id).put("title", it.title).put("unit", it.unit)
+                .put("lower", it.lower).put("baseline", it.baseline).put("day", it.day)
+                .put("action", it.action).toString()
+        }
+        prefs.edit().putString(controlKey(demo), saved).apply()
+    }
+
     private fun bestKey(demo: Boolean) = if (demo) "known_best_demo" else "known_best_own"
 
     fun readKnownBest(demo: Boolean): Map<String, Double> {

@@ -98,7 +98,6 @@ import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -198,7 +197,8 @@ fun AnalyticsScreen(
     onOpenProfile: () -> Unit,
     onOpenVisualization: () -> Unit,
     onOpenPreparation: () -> Unit = {},
-    onOpenRunUp: () -> Unit = {}
+    onOpenRunUp: () -> Unit = {},
+    onOpenCorrection: () -> Unit = {}
 ) {
     val cs = MaterialTheme.colorScheme
     val athleteProfile by viewModel.athleteProfile.collectAsState()
@@ -216,48 +216,41 @@ fun AnalyticsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "visualization") {
-                AppCard(modifier = Modifier.coachTarget("analytics.visualization"), onClick = onOpenVisualization) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        IconBadge(icon = Icons.AutoMirrored.Filled.ShowChart, tint = cs.primary, size = 48.dp, iconSize = 26.dp)
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Визуализация", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
-                        }
-                    }
-                }
+                AnalyticsEntry("visualization", "Визуализация", Icons.AutoMirrored.Filled.ShowChart, cs.primary, onOpenVisualization)
             }
             item(key = "preparation") {
-                AppCard(modifier = Modifier.coachTarget("analytics.preparation"), onClick = onOpenPreparation) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        IconBadge(icon = Icons.Default.EmojiEvents, tint = cs.tertiary, size = 48.dp, iconSize = 26.dp)
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Сравнение периодов", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
-                        }
-                    }
-                }
+                AnalyticsEntry("preparation", "Сравнение периодов", Icons.Default.EmojiEvents, cs.tertiary, onOpenPreparation)
             }
             item(key = "runup") {
-                AppCard(modifier = Modifier.coachTarget("analytics.runup"), onClick = onOpenRunUp) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        IconBadge(icon = Icons.Default.GpsFixed, tint = MaterialTheme.extraColors.gold, size = 48.dp, iconSize = 26.dp)
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Попадания на разбеге", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
-                        }
-                    }
-                }
+                AnalyticsEntry("runup", "Попадания на разбеге", Icons.Default.GpsFixed, MaterialTheme.extraColors.gold, onOpenRunUp)
             }
+            item(key = "correction") {
+                AnalyticsEntry("correction", "Коррекция", Icons.Default.Tune, cs.secondary, onOpenCorrection)
+            }
+        }
+    }
+}
 
+@Composable
+internal fun AnalyticsHeader(title: String, topic: HelpTopic, helpId: String, onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад") }
+        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        HelpIconButton(onClick = rememberHelp(topic), id = helpId)
+    }
+}
+
+@Composable
+private fun AnalyticsEntry(
+    id: String, title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, onOpen: () -> Unit
+) {
+    AppCard(modifier = Modifier.coachTarget("analytics." + id), onClick = onOpen) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            IconBadge(icon = icon, tint = tint, size = 48.dp, iconSize = 26.dp)
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
@@ -311,14 +304,7 @@ fun VisualizationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
     }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад") }
-            Text(text = "Визуализация", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            HelpIconButton(onClick = rememberHelp(HelpTopic.F_VISUALIZATION), id = "viz.help")
-        }
+        AnalyticsHeader("Визуализация", HelpTopic.F_VISUALIZATION, "viz.help", onBack)
         PositionGroup {
             LazyColumn(
                 state = chartList,
@@ -1082,7 +1068,6 @@ private fun ChartSettingsDialog(
                     SwitchRow("Шкала от нуля", "Иначе шкала подстраивается под данные", chart.fromZero) { chart = chart.copy(fromZero = it) }
                 }
                 if (canDelete) {
-                    HorizontalDivider(color = cs.outlineVariant)
                     TextButton(onClick = onDelete) { Text("Удалить график", color = cs.error) }
                 }
             }
@@ -1224,7 +1209,6 @@ private fun SeriesStyleDialog(
                 )
                 Text("Толщина: ${style.width.toInt()}", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
                 Slider(value = style.width, onValueChange = { style = style.copy(width = it) }, valueRange = 1f..6f, steps = 4)
-                HorizontalDivider(color = cs.outlineVariant)
                 TextButton(onClick = onRemove) { Text("Убрать с графика", color = cs.error) }
             }
         },

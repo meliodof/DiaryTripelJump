@@ -105,7 +105,7 @@ class OverviewTest {
     @Test
     fun widgetSnapshot_countsDays() {
         val snap = WidgetSnapshot.of(emptyList(), listOf(Competition(id = 1, name = "Кубок", date = now + 3 * day)), now)
-        assertEquals("Кубок", snap.startName)
+        assertEquals("Кубок", snap.next(now)?.name)
         assertEquals(3, snap.daysLeft(now))
         assertNull(snap.daysLeft(now + 5 * day))
     }
@@ -115,5 +115,76 @@ class OverviewTest {
             periodStartDate = now + day, periodEndDate = now + 3 * day,
             hasQualification = true, qualificationDate = now + day, finalDate = now + 3 * day)
         assertEquals(1, WidgetSnapshot.of(emptyList(), listOf(competition), now).daysLeft(now))
+    }
+
+    @Test fun widgetUsesPersonalScheduleEvenWhenDiaryStaysClosed() {
+        val competition = Competition(
+            name = "Чемпионат", date = now + 3 * day, address = "Россия, Самара, Манеж",
+            periodStartDate = now, periodEndDate = now + 3 * day, hasQualification = true,
+            qualificationDate = now + day, qualificationTime = "10:15",
+            finalDate = now + 3 * day, finalTime = "17:30", eventTime = "17:30"
+        )
+        val snapshot = WidgetSnapshot.of(emptyList(), listOf(competition), now)
+        val qualifier = snapshot.next(now)!!
+        assertEquals("Самара, Манеж", qualifier.place)
+        assertEquals("Квалификация", qualifier.stage)
+        assertEquals("10:15", qualifier.time)
+        val final = snapshot.next(now + 2 * day)!!
+        assertEquals("Финал", final.stage)
+        assertEquals("17:30", final.time)
+        assertEquals(1, snapshot.daysLeft(now + 2 * day))
+        assertNull(snapshot.next(now + 4 * day))
+    }
+
+    @Test fun widgetSwitchesBetweenStagesOnTheSameDay() {
+        val competition = Competition(name = "Кубок", date = now, hasQualification = true,
+            qualificationDate = now, qualificationTime = "09:00", finalDate = now, finalTime = "15:00")
+        val snapshot = WidgetSnapshot.of(emptyList(), listOf(competition), now)
+        assertEquals("09:00", snapshot.next(now - 4 * 3_600_000L)?.time)
+        assertEquals("15:00", snapshot.next(now)?.time)
+        assertNull(snapshot.next(now + 5 * 3_600_000L))
+        assertNull(WidgetSnapshot.of(emptyList(), listOf(competition.copy(qualifiedForFinal = false)), now)
+            .starts.firstOrNull { it.stage == "Финал" })
+    }
+
+    @Test fun widgetDoesNotBorrowFinalTimeForQualification() {
+        val competition = Competition(name = "Кубок", date = now + day, hasQualification = true,
+            periodStartDate = now, qualificationDate = now, qualificationTime = " ",
+            finalDate = now + day, finalTime = "17:30", eventTime = "17:30",
+            city = null, location = null, address = " ")
+        val start = WidgetSnapshot.of(emptyList(), listOf(competition), now).next(now)!!
+        assertNull(start.time)
+        assertNull(start.place)
+    }
+
+    @Test fun widgetUsesLegacyTimeAndPlaceAndIgnoresCancelledStarts() {
+        val active = Competition(name = "Кубок", date = now + day, location = "Стадион", eventTime = " 16:05 ")
+        val cancelled = active.copy(name = "Отмена", date = now, status = CompetitionStatus.CANCELLED)
+        val skipped = cancelled.copy(status = CompetitionStatus.SKIPPED)
+        val snapshot = WidgetSnapshot.of(emptyList(), listOf(skipped, cancelled, active), now)
+        assertEquals("16:05", snapshot.next(now)?.time)
+        assertEquals("Стадион", snapshot.next(now)?.place)
+        assertEquals(1, snapshot.daysLeft(now))
+        val byCity = active.copy(city = "Самара", streetAndNumber = "Манеж", location = null)
+        assertEquals("Самара, Манеж", WidgetSnapshot.of(emptyList(), listOf(byCity), now).next(now)?.place)
+    }
+
+    @Test fun widgetCountsDownToNextDateAfterTodaysPerformance() {
+        val today = Competition(name = "Сегодня", date = now, eventTime = "12:00")
+        val tomorrow = Competition(name = "Следующий", date = now + day, eventTime = "11:00")
+        val snapshot = WidgetSnapshot.of(emptyList(), listOf(tomorrow, today), now)
+        assertEquals(0, snapshot.daysLeft(now))
+        assertEquals(1, snapshot.daysLeft(now + 60_000L))
+        assertEquals("Следующий", snapshot.next(now + 60_000L)?.name)
+        assertEquals(0, snapshot.daysLeft(startOfDay(now + day)))
+        assertNull(snapshot.daysLeft(now + day))
+    }
+
+    @Test fun widgetKeepsUntimedPerformanceUntilMidnight() {
+        val today = Competition(name = "Без времени", date = now)
+        val snapshot = WidgetSnapshot.of(emptyList(), listOf(today), now)
+        assertEquals(0, snapshot.daysLeft(startOfDay(now + day) - 1))
+        assertNull(snapshot.daysLeft(startOfDay(now + day)))
+        assertNull(WidgetSnapshot.of(emptyList(), emptyList(), now).daysLeft(now))
     }
 }

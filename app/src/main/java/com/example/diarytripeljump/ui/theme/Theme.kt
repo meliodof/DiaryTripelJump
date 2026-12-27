@@ -126,6 +126,13 @@ val MaterialTheme.extraColors: ExtraColors
     @ReadOnlyComposable
     get() = LocalExtraColors.current
 
+/** Общая схема для Compose и виджета, в том числе при обновлении без открытого приложения. */
+internal fun diaryColorScheme(
+    darkTheme: Boolean,
+    customPalette: CustomPalette?,
+    base: ColorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+): ColorScheme = (customPalette?.let { base.withPalette(it, darkTheme) } ?: base).withReadableAccents()
+
 @Composable
 fun DiaryTripelJumpTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -144,7 +151,7 @@ fun DiaryTripelJumpTheme(
     }
     val baseExtra = if (darkTheme) DarkExtraColors else LightExtraColors
     val colorScheme = remember(baseScheme, customPalette, darkTheme) {
-        (customPalette?.let { baseScheme.withPalette(it, darkTheme) } ?: baseScheme).withReadableAccents()
+        diaryColorScheme(darkTheme, customPalette, baseScheme)
     }
     val extraColors = remember(baseExtra, customPalette) {
         customPalette?.let { baseExtra.withPalette(it) } ?: baseExtra

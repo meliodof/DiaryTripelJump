@@ -1,5 +1,12 @@
 <resources>
     <string name="app_name">DiaryTripelJump</string>
-    <string name="widget_description">Дни до старта, последний старт и рекорд в тройном</string>
-    <string name="widget_until_start">До старта</string>
+    <string name="widget_description">Дни до следующего старта, время, место и результаты тройного прыжка</string>
+    <string name="widget_until_start">До следующего старта</string>
+    <string name="widget_no_start">Дата не задана</string>
+    <string name="widget_open_starts">Открыть старты</string>
+    <string name="widget_place_unknown">Место уточняется</string>
+    <string name="widget_time_unknown">Время уточняется</string>
+    <string name="widget_record">Рекорд</string>
+    <string name="widget_last">Последний старт</string>
+    <string name="widget_last_short">Посл. старт</string>
 </resources>
