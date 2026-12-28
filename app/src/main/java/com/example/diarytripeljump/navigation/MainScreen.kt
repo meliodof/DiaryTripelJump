@@ -308,7 +308,14 @@ fun MainScreen(
                         popEnterTransition = { fadeIn(tween(TAB_ENTER_MS)) },
                         popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(250)) + fadeOut(tween(250)) }
                     ) {
-                        CorrectionScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
+                        // Фильтры и выбранные записи относятся только к текущему дневнику.
+                        androidx.compose.runtime.key(isDemo) {
+                            CorrectionScreen(viewModel = viewModel, onBack = { navController.popBackStack() },
+                                onOpenSeries = { rowId ->
+                                    navController.navigate(Routes.RUNUP) { launchSingleTop = true }
+                                    navController.currentBackStackEntry?.savedStateHandle?.set("correctionRowId", rowId)
+                                })
+                        }
                     }
                     composable(
                         route = Routes.RUNUP,
@@ -317,7 +324,8 @@ fun MainScreen(
                         popEnterTransition = { fadeIn(tween(TAB_ENTER_MS)) },
                         popExitTransition = { slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(250)) + fadeOut(tween(250)) }
                     ) {
-                        RunUpScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
+                        RunUpScreen(viewModel = viewModel, onBack = { navController.popBackStack() },
+                            seriesRowId = it.savedStateHandle.get<Long>("correctionRowId"))
                     }
                     composable(
                         route = Routes.PREPARATION,

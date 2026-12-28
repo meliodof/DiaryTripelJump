@@ -51,10 +51,10 @@ class TripleJumpApplication : Application() {
         if (demo) {
             val seed = SeedDatabase(repository)
             val db = database
+            val rebuild = preferences.demoSeedVersion < DEMO_SEED_VERSION
+            if (rebuild) preferences.clearDemoCorrection()
             applicationScope.launch {
-                // демо-база прежней версии набора (например, за 3 месяца) создаётся заново
-                if (preferences.demoSeedVersion < DEMO_SEED_VERSION) {
-                    preferences.saveCorrectionPlan(true, null)
+                if (rebuild) {
                     db.clearAllTables()
                     seed.seedDemoData()
                     preferences.demoSeedVersion = DEMO_SEED_VERSION
@@ -70,7 +70,7 @@ class TripleJumpApplication : Application() {
         if (!isDemo) return
         val db = database
         val seed = SeedDatabase(repository)
-        preferences.saveCorrectionPlan(true, null)
+        preferences.clearDemoCorrection()
         applicationScope.launch {
             db.clearAllTables()
             seed.seedDemoData()

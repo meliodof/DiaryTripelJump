@@ -78,7 +78,7 @@ private fun dayLabel(millis: Long) = SimpleDateFormat("d MMMM", Locale("ru")).fo
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
+fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit, seriesRowId: Long? = null) {
     val cs = MaterialTheme.colorScheme
     val gold = MaterialTheme.extraColors.gold
     val trainings by viewModel.allTrainingsWithExercises.collectAsState()
@@ -86,7 +86,8 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
     val now = remember { System.currentTimeMillis() }
     val shots = remember(trainings, competitions) { runUpShots(trainings, competitions) }
     val sessions = remember(shots) { RunUpTarget.sessions(shots) }
-    var scope by remember { mutableStateOf<RunUpScope>(RunUpScope.Last) }
+    val requestedSeries = seriesRowId?.let { RunUpScope.Series(it) }
+    var scope by remember(seriesRowId) { mutableStateOf<RunUpScope>(requestedSeries ?: RunUpScope.Last) }
     var chooseStart by remember { mutableStateOf(false) }
     var choosingSession by remember { mutableStateOf(false) }
     var pickingFrom by remember { mutableStateOf(false) }
@@ -98,6 +99,8 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
     val scopeLabel = when (val s = scope) {
         RunUpScope.Last -> sessions.firstOrNull { it.id == view?.shots?.firstOrNull()?.sourceId }?.label ?: "последняя тренировка"
         is RunUpScope.Session -> sessions.firstOrNull { it.id == s.id }?.label ?: "выбранная тренировка"
+        is RunUpScope.Series -> view?.shots?.firstOrNull()?.let { it.seriesLabel + " · " + dayLabel(it.date) }
+            ?: "Серия из коррекции"
         is RunUpScope.Days -> if (s.days <= 31) "за месяц" else "за 3 месяца"
         RunUpScope.All -> "за всё время"
         is RunUpScope.Period -> "${dayLabel(s.from)} — ${dayLabel(s.to)}"
@@ -112,6 +115,9 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
         ) {
             item(key = "scope") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (requestedSeries != null) {
+                        ToggleChip("Из коррекции", scope == requestedSeries, { scope = requestedSeries })
+                    }
                     ToggleChip("Последняя", scope == RunUpScope.Last, { scope = RunUpScope.Last })
                     val selectedId = (scope as? RunUpScope.Session)?.id
                     ToggleChip("Тренировка…", selectedId?.startsWith("t:") == true, { chooseStart = false; choosingSession = true })
@@ -135,7 +141,7 @@ fun RunUpScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                             String.format(Locale("ru"), " (%.1f %%)", stats.foulPercent))
                         Text("Разброс показывает повторяемость. Даже при нулевом разбросе все попытки могут быть заступами.",
                             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                        if (scope == RunUpScope.Last || scope is RunUpScope.Session) {
+                        if (scope == RunUpScope.Last || scope is RunUpScope.Session || scope is RunUpScope.Series) {
                             MarkCorrection(view)
                         }
                     }

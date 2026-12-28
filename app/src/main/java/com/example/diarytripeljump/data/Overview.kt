@@ -27,7 +27,8 @@ data class RunUpShot(
     /** Где лежит попытка — к ней можно оставить комментарий прямо с экрана попаданий. */
     val ref: AttemptRef? = null,
     val note: String? = null,
-    val seriesLabel: String = ""
+    val seriesLabel: String = "",
+    val inLastSeries: Boolean = true
 )
 
 /** Тренировка или старт, в которых отмечали попадание в брусок. */
@@ -50,6 +51,8 @@ sealed class RunUpScope {
     data object Last : RunUpScope()
     /** Выбранная тренировка или старт. */
     data class Session(val id: String) : RunUpScope()
+    /** Точная серия из «Коррекции» после последнего переноса отметки. */
+    data class Series(val rowId: Long) : RunUpScope()
     /** Последние [days] дней. */
     data class Days(val days: Int) : RunUpScope()
     /** Всё время. */
@@ -60,6 +63,9 @@ sealed class RunUpScope {
 
 private fun shortDay(millis: Long) = SimpleDateFormat("d MMMM yyyy", Locale("ru")).format(Date(millis))
 
+internal fun List<RunUpAttempt>.lastMarkStart(): Int =
+    indexOfLast { (it.moveFeet ?: 0.0) != 0.0 || (it.moveCm ?: 0.0) != 0.0 } + 1
+
 /** Все попытки с отметкой попадания: из тренировок и стартов, по возрастанию даты. */
 fun runUpShots(trainings: List<TrainingWithExercises>, competitions: List<Competition>): List<RunUpShot> =
     (trainings.filter { !it.training.isSkipped && it.training.completed == true }.flatMap { t ->
@@ -67,9 +73,14 @@ fun runUpShots(trainings: List<TrainingWithExercises>, competitions: List<Compet
         val label = (t.training.customName ?: "Тренировка") + " · " + shortDay(t.training.date)
         t.exerciseResults.filter { it.runUpJson != null }.flatMap { r ->
             val notes = AttemptNotes.decode(r.attemptNotesJson)
-            RunUp.decode(r.runUpJson).mapIndexedNotNull { i, a ->
+            val attempts = RunUp.decode(r.runUpJson)
+            val first = attempts.lastMarkStart()
+            attempts.mapIndexedNotNull { i, a ->
                 val key = AttemptNotes.exerciseKey(i)
-                a.boardFeet?.let { RunUpShot(r.date, it, false, id, label, AttemptRef(false, r.id, key), notes[key], r.exerciseName + RecordsEngine.spikesSuffix(r.inSpikes)) }
+                a.boardFeet?.takeIf { it.isFinite() }?.let {
+                    RunUpShot(r.date, it, false, id, label, AttemptRef(false, r.id, key), notes[key],
+                        r.exerciseName + RecordsEngine.spikesSuffix(r.inSpikes), inLastSeries = i >= first)
+                }
             }
         }
     } + competitions.flatMap { c ->
@@ -129,6 +140,9 @@ object RunUpTarget {
         val chosen = when (scope) {
             RunUpScope.Last -> sessions(shots.filter { it.date <= now }).firstOrNull()?.let { s -> shots.filter { it.sourceId == s.id } }.orEmpty()
             is RunUpScope.Session -> shots.filter { it.sourceId == scope.id }
+            is RunUpScope.Series -> shots.filter {
+                !it.competition && it.ref?.ownerId == scope.rowId && it.inLastSeries
+            }
             is RunUpScope.Days -> shots.filter { it.date in (now - scope.days * DAY)..now }
             RunUpScope.All -> shots
             is RunUpScope.Period -> shots.filter { it.date >= startOfDay(scope.from) && it.date < startOfDay(scope.to) + DAY }

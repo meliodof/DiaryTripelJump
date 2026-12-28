@@ -94,6 +94,7 @@ import com.example.diarytripeljump.ui.components.IconBadge
 import com.example.diarytripeljump.ui.components.ProfileAvatarButton
 import com.example.diarytripeljump.ui.components.SectionHeader
 import com.example.diarytripeljump.ui.components.StatTile
+import com.example.diarytripeljump.ui.components.StatTiles
 import com.example.diarytripeljump.ui.components.StatusPill
 import com.example.diarytripeljump.ui.components.ToggleChip
 import com.example.diarytripeljump.ui.components.pluralRu
@@ -793,7 +794,7 @@ private fun LegendDot(color: Color, label: String) {
 }
 
 @Composable
-private fun SeasonStatsRow(
+internal fun SeasonStatsRow(
     stats: SeasonStats?,
     onTrainingsClick: () -> Unit,
     onCompetitionsClick: () -> Unit,
@@ -802,38 +803,28 @@ private fun SeasonStatsRow(
     val best = stats?.bestTripleJump
     val bestText = if (best != null && best > 0) String.format(Locale.getDefault(), "%.2f", best) else "—"
 
-    androidx.compose.foundation.layout.BoxWithConstraints {
-        val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
-        androidx.compose.foundation.layout.FlowRow(
-            maxItemsInEachRow = if (maxWidth.value >= 312f * scale) 3 else 1,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            StatTile(
-                value = "${stats?.totalCompetitions ?: 0}",
-                label = "Стартов",
-                icon = Icons.Default.EmojiEvents,
-                tint = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.weight(1f),
-                onClick = onCompetitionsClick
-            )
-            StatTile(
-                value = "${stats?.totalTrainings ?: 0}",
-                label = "Тренировок",
-                icon = Icons.Default.FitnessCenter,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.weight(1f),
-                onClick = onTrainingsClick
-            )
-            StatTile(
-                value = bestText,
-                label = "Лучший, м",
-                icon = Icons.AutoMirrored.Filled.TrendingUp,
-                tint = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.weight(1f),
-                onClick = onRecordsClick
-            )
-        }
+    StatTiles(Modifier.coachTarget("home.season")) {
+        StatTile(
+            value = "${stats?.totalCompetitions ?: 0}",
+            label = "Стартов",
+            icon = Icons.Default.EmojiEvents,
+            tint = MaterialTheme.colorScheme.tertiary,
+            onClick = onCompetitionsClick
+        )
+        StatTile(
+            value = "${stats?.totalTrainings ?: 0}",
+            label = "Тренировок",
+            icon = Icons.Default.FitnessCenter,
+            tint = MaterialTheme.colorScheme.primary,
+            onClick = onTrainingsClick
+        )
+        StatTile(
+            value = bestText,
+            label = "Лучший, м",
+            icon = Icons.AutoMirrored.Filled.TrendingUp,
+            tint = MaterialTheme.colorScheme.secondary,
+            onClick = onRecordsClick
+        )
     }
 }
 

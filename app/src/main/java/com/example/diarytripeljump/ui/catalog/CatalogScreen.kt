@@ -45,9 +45,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.shape.CircleShape
 import com.example.diarytripeljump.data.GoalProgress
 import com.example.diarytripeljump.data.computeGoalProgress
 import com.example.diarytripeljump.ui.theme.extraColors
@@ -82,7 +80,9 @@ import com.example.diarytripeljump.data.Exercise
 import com.example.diarytripeljump.data.RecordsEngine
 import com.example.diarytripeljump.ui.components.AppCard
 import com.example.diarytripeljump.ui.components.AppScreenScaffold
+import com.example.diarytripeljump.ui.components.DiarySearchField
 import com.example.diarytripeljump.ui.components.DropdownFilterChip
+import com.example.diarytripeljump.ui.components.FavoriteButton
 import com.example.diarytripeljump.ui.components.EmptyState
 import com.example.diarytripeljump.ui.components.IconBadge
 import com.example.diarytripeljump.ui.components.MenuAction
@@ -214,24 +214,9 @@ fun CatalogScreen(
             }
 
             item {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text(if (tab == 0) "Поиск упражнения" else "Поиск комплекса") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "Очистить поиск")
-                            }
-                        }
-                    } else null,
-                    singleLine = true,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .coachTarget("catalog.search")
-                )
+                DiarySearchField(searchQuery, { searchQuery = it },
+                    if (tab == 0) "Поиск упражнения" else "Поиск комплекса",
+                    Modifier.coachTarget("catalog.search"))
             }
             item {
                 Row(
@@ -543,13 +528,7 @@ private fun ExerciseCatalogRow(
                     GoalProgressBlock(goalProgress, modifier = Modifier.clickable(onClick = onSetGoal).padding(top = 4.dp))
                 }
             }
-            IconButton(onClick = onToggleFavorite) {
-                Icon(
-                    imageVector = if (exercise.isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
-                    contentDescription = if (exercise.isFavorite) "Убрать из избранного" else "В избранное",
-                    tint = if (exercise.isFavorite) MaterialTheme.extraColors.gold else cs.onSurfaceVariant
-                )
-            }
+            FavoriteButton(exercise.isFavorite, onToggleFavorite)
             OverflowMenu(
                 actions = listOfNotNull(
                     if (hasGoal) MenuAction(goalLabel, Icons.Default.Flag, onClick = onSetGoal) else null,

@@ -29,21 +29,25 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlin.math.abs
 
+/** Правая граница не включается. Для детализации достаточно дат, без пересчёта нагрузки. */
+internal data class MetricPeriod(val from: Long, val to: Long)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MetricDetailsDialog(
     metric: AnalyticsSeries,
-    periods: List<PeriodStats>,
+    periods: List<MetricPeriod>,
     available: List<AnalyticsSeries>,
     accent: Color,
     starts: List<String>,
+    correction: CorrectionSignal? = null,
     onDismiss: () -> Unit
 ) {
     val reports = remember(metric, periods) { periods.map { metric.detailsFor(it.from, it.to) } }
     val volume = metric.id.isVolumeSeries()
     val cs = MaterialTheme.colorScheme
     val date = remember { SimpleDateFormat("dd.MM.yyyy", Locale("ru")) }
-    fun value(number: Double) = preparationValue(number, metric.unit) + " " + metric.unit
+    fun value(number: Double) = correction?.plan?.display(number) ?: (preparationValue(number, metric.unit) + " " + metric.unit)
     val baseline = reports.first().total
     val jumps = remember(available, metric.id) {
         metric.jumpOverlayOptions(available)
@@ -59,7 +63,14 @@ internal fun MetricDetailsDialog(
                 val report = reports[i]
                 PeriodBlock(i, period, starts.getOrNull(i)) {
                     val total = report.total
-                    if (total == null) {
+                    if (correction != null) {
+                        val median = if (i == 0) correction.previous else correction.plan.baseline
+                        PeriodValues("Медиана", median?.let { value(it) } ?: "—",
+                            "Дней с данными", report.entries.size.toString(),
+                            accent.copy(alpha = 0.13f).compositeOver(cs.surfaceContainerLow), cs.surface)
+                        if (median == null) Text("Для медианы нужны записи за два дня.",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    } else if (total == null) {
                         Text("Нет результатов за период", style = MaterialTheme.typography.bodyMedium,
                             color = cs.onSurfaceVariant)
                     } else {
@@ -148,7 +159,7 @@ private fun jumpLabel(source: AnalyticsSeries): String = when {
 }
 
 @Composable
-private fun ComparisonChart(metric: AnalyticsSeries, periods: List<PeriodStats>, jumps: List<AnalyticsSeries>) {
+private fun ComparisonChart(metric: AnalyticsSeries, periods: List<MetricPeriod>, jumps: List<AnalyticsSeries>) {
     val palette = themeColors().take(2) + SeriesColors
     val date = remember { SimpleDateFormat("d MMM yy", Locale("ru")) }
     var choosing by rememberSaveable(metric.id) { mutableStateOf(false) }
@@ -213,6 +224,8 @@ private fun ComparisonChart(metric: AnalyticsSeries, periods: List<PeriodStats>,
                 mixed -> "У каждой линии свой диапазон от минимума до максимума. Точные значения — по нажатию."
                 allTime -> "По календарным датам за всю историю"
                 metric.id.isVolumeSeries() -> "Объём за день от начала каждого периода"
+                metric.group == SeriesGroup.WELLBEING -> "Оценки по дням от начала каждого периода"
+                metric.group == SeriesGroup.RUN_UP -> "Значения по дням от начала каждого периода"
                 metric.lowerIsBetter -> "Лучшее время за день · чем меньше, тем лучше"
                 else -> "Лучшие значения по дням от начала периода"
             }, style = MaterialTheme.typography.bodySmall)

@@ -150,7 +150,10 @@ fun SettingsScreen(
                                     text = "Все изменения в демо-дневнике будут удалены и данные создадутся заново. Ваш дневник не изменится.",
                                     confirmLabel = "Вернуть",
                                     destructive = true
-                                ) { (context.applicationContext as TripleJumpApplication).resetDemo() }
+                                ) {
+                                    (context.applicationContext as TripleJumpApplication).resetDemo()
+                                    viewModel.onDemoReset()
+                                }
                             }) { Text("Вернуть демо к исходному виду") }
                         }
                     }

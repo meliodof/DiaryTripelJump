@@ -29,6 +29,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
@@ -51,6 +56,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.example.diarytripeljump.ui.theme.extraColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
@@ -228,6 +234,33 @@ fun StatusPill(
     }
 }
 
+/** Распределяем ширину с учётом полных подписей и чисел при системном масштабе шрифта. */
+@Composable
+fun StatTiles(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Layout(modifier = modifier.fillMaxWidth(), content = content) { tiles, constraints ->
+        val gap = 10.dp.roundToPx()
+        val widths = tiles.map { it.maxIntrinsicWidth(Constraints.Infinity) + 1 }
+        val gaps = gap * (tiles.size - 1).coerceAtLeast(0)
+        val needed = widths.sum() + gaps
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else maxOf(needed, constraints.minWidth)
+        val stacked = needed > width
+        val extra = (width - needed).coerceAtLeast(0)
+        val cells = tiles.mapIndexed { index, tile ->
+            val cellWidth = if (stacked) width else widths[index] +
+                extra / tiles.size + (if (index < extra % tiles.size) 1 else 0)
+            tile.measure(Constraints.fixedWidth(cellWidth))
+        }
+        val height = if (stacked) cells.sumOf { it.height } + gaps else cells.maxOfOrNull { it.height } ?: 0
+        layout(width, height.coerceIn(constraints.minHeight, constraints.maxHeight)) {
+            var offset = 0
+            cells.forEach { cell ->
+                if (stacked) cell.placeRelative(0, offset) else cell.placeRelative(offset, 0)
+                offset += (if (stacked) cell.height else cell.width) + gap
+            }
+        }
+    }
+}
+
 /** Плитка с ключевой метрикой: иконка, крупное число, подпись. */
 @Composable
 fun StatTile(
@@ -240,7 +273,7 @@ fun StatTile(
 ) {
     AppCard(modifier = modifier, onClick = onClick) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             IconBadge(icon = icon, tint = tint, size = 34.dp, iconSize = 18.dp)
@@ -373,6 +406,39 @@ fun SegmentedControl(
                 cells.forEachIndexed { i, cell -> cell.placeRelative((i % columns) * cell.width, i / columns * h) }
             }
         }
+    }
+}
+
+@Composable
+internal fun DiarySearchField(
+    query: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onChange,
+        placeholder = { Text(hint) },
+        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+        trailingIcon = if (query.isNotEmpty()) {
+            {
+                IconButton(onClick = { onChange("") }) {
+                    Icon(Icons.Default.Close, contentDescription = "Очистить поиск")
+                }
+            }
+        } else null,
+        singleLine = true,
+        shape = CircleShape,
+        modifier = modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+internal fun FavoriteButton(selected: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(
+            imageVector = if (selected) Icons.Default.Star else Icons.Default.StarBorder,
+            contentDescription = if (selected) "Убрать из избранного" else "В избранное",
+            tint = if (selected) MaterialTheme.extraColors.gold else MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

@@ -256,7 +256,7 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                     val source = if (metric.id.isVolumeSeries()) "Сумма за период" else PrepAnalysis.jumpSource(metric)
                     val accent = if (metric.group == SeriesGroup.START) cs.tertiary else exerciseCategoryColor(category, cs.primary)
                     if (showDetails && reports.isNotEmpty()) {
-                        MetricDetailsDialog(metric, reports, available, accent,
+                        MetricDetailsDialog(metric, reports.map { MetricPeriod(it.from, it.to) }, available, accent,
                             if (byStart) selected.map { it.competition.name } else emptyList(),
                             onDismiss = { showDetails = false })
                     }
@@ -305,7 +305,7 @@ fun PreparationScreen(viewModel: DiaryViewModel, onBack: () -> Unit) {
                             if (expanded) {
                                 Text("Первая и последняя треть периода", style = MaterialTheme.typography.titleSmall)
                                 reports.forEachIndexed { periodIndex, report ->
-                                    PeriodBlock(periodIndex, report) {
+                                    PeriodBlock(periodIndex, MetricPeriod(report.from, report.to)) {
                                         val change = report.metrics.find { it.id == metric.id }
                                         if (change != null) MetricRow(change)
                                         else Text(
@@ -561,7 +561,7 @@ internal fun PeriodValueTile(
 @Composable
 internal fun PeriodBlock(
     index: Int,
-    period: PeriodStats,
+    period: MetricPeriod,
     title: String? = null,
     content: @Composable () -> Unit
 ) {

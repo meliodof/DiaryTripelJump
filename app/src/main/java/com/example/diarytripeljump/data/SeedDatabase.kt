@@ -6,10 +6,12 @@ import java.util.Random
 
 /**
  * Версия набора демо-данных. Если демо-база заполнена прежней версией, она создаётся заново.
+ * 6 — два сопоставимых отрезка с разными изменениями упражнений, разбега и результатов старта.
+ * 5 — год самочувствия, замеров и серий разбега, примеры для «Коррекции».
  * 4 — расписание стартов, серии разбега, самочувствие и режимы силовых упражнений.
  * 2 — год данных с заложенными закономерностями: рост тройного, связь приседа с прыжком (см. [DemoSignals]).
  */
-const val DEMO_SEED_VERSION = 4
+const val DEMO_SEED_VERSION = 6
 
 /** Что из демо-набора найдено в дневнике пользователя (остатки старой автозагрузки). */
 data class DemoLeftovers(
@@ -138,6 +140,18 @@ class SeedDatabase(private val repository: TripleJumpRepository) {
         val invValue: Double? = null
     )
 
+    /** Последние занятия привязаны к дате заполнения, а не к дням недели.
+     * В results указаны лучшие попытки или рабочий вес одного повторения для объёма. */
+    private data class ExampleDay(
+        val type: TrainingType,
+        val title: String,
+        val minutes: Int,
+        val physical: Int,
+        val results: Map<String, Double>,
+        val mode: StrengthMode? = null,
+        val note: String? = null
+    )
+
     private companion object {
         const val DAY = 86_400_000L
 
@@ -190,7 +204,64 @@ class SeedDatabase(private val repository: TripleJumpRepository) {
             Calendar.SATURDAY to listOf(TripleJump.FULL, "Многоскоки (5 прыжков)")
         )
 
-        /** Номера тренировочных дней, которые «пропущены», и причины. */
+        private fun full(minutes: Int, state: Int, jump: Double, bounds: Double) = ExampleDay(
+            TrainingType.JUMP, "Полный разбег", minutes, state,
+            mapOf(TripleJump.FULL to jump, "Многоскоки (5 прыжков)" to bounds)
+        )
+
+        private fun shortRun(minutes: Int, state: Int, jump: Double) = ExampleDay(
+            TrainingType.TECHNICAL, "Техника с короткого разбега", minutes, state,
+            mapOf(TripleJump.SHORT to jump, "Прыжки через барьеры" to 90.0)
+        )
+
+        private fun speed(minutes: Int, state: Int, sprint: Double, flying: Double, squat: Double,
+                          squatFirst: Boolean = false): ExampleDay {
+            val runs = mapOf("Бег 30 м" to sprint, "Бег 60 м с хода" to flying)
+            val lift = mapOf("Приседания со штангой" to squat)
+            return ExampleDay(TrainingType.CONDITIONING, "Скорость и сила", minutes, state,
+                if (squatFirst) lift + runs else runs + lift, StrengthMode.MAXIMUM,
+                if (squatFirst) "Ускорения после приседаний. На втором отрезке ноги тяжёлые."
+                else "Сначала ускорения, затем приседания.")
+        }
+
+        private fun strength(minutes: Int, state: Int, snatch: Double, press: Double) = ExampleDay(
+            TrainingType.STRENGTH, "Контроль силовых", minutes, state,
+            mapOf("Рывок штанги" to snatch, "Жим лёжа" to press), StrengthMode.MAXIMUM
+        )
+
+        private fun volume(minutes: Int, state: Int, snatch: Double) = ExampleDay(
+            TrainingType.STRENGTH, "Силовая работа на объём", minutes, state,
+            mapOf("Рывок штанги" to snatch, "Выпады со штангой" to 52.5), StrengthMode.VOLUME
+        )
+
+        // В каждом отрезке есть минимум два разных дня для каждого сравниваемого максимума.
+        // Дни 22 и 21 отведены под квалификацию и финал. Советы вычисляются обычным алгоритмом.
+        val RECENT = mapOf(
+            29 to full(90, 4, 15.28, 16.62),
+            27 to speed(85, 5, 3.81, 6.41, 150.0),
+            26 to strength(80, 4, 82.5, 100.0),
+            25 to shortRun(70, 4, 13.83),
+            24 to full(65, 5, 15.24, 16.54),
+            19 to speed(90, 4, 3.83, 6.39, 152.5),
+            18 to strength(85, 4, 80.0, 102.5),
+            17 to shortRun(75, 4, 13.79),
+            16 to volume(80, 4, 55.0),
+            15 to full(90, 4, 15.18, 16.48),
+            13 to speed(105, 3, 3.96, 6.64, 157.5, squatFirst = true),
+            12 to strength(95, 3, 77.5, 102.5),
+            11 to shortRun(90, 3, 13.85),
+            9 to full(110, 2, 14.66, 15.92),
+            8 to volume(95, 3, 52.5),
+            7 to speed(110, 3, 4.01, 6.71, 160.0, squatFirst = true),
+            5 to strength(100, 3, 72.5, 100.0),
+            4 to shortRun(90, 3, 13.81),
+            3 to volume(105, 2, 55.0),
+            2 to full(120, 2, 14.52, 15.77),
+            1 to speed(105, 3, 3.98, 6.68, 160.0, squatFirst = true)
+        )
+        val RECENT_SKIPS = mapOf(28 to "Учёба", 14 to "Отдых", 6 to "Болезнь")
+
+        // Причины пропусков из старой автозагрузки. Нужны только для findLeftovers.
         val SKIPS = mapOf(3 to "Болезнь", 4 to "Болезнь", 17 to "Работа", 26 to "Отдых", 38 to "Погода", 49 to "Отдых", 60 to "Учёба")
 
         val SEED_MEETS = setOf(
@@ -222,17 +293,6 @@ class SeedDatabase(private val repository: TripleJumpRepository) {
         const val DEMO_NICK = "demo"
     }
 
-    private fun dayAt(offsetDays: Int, hour: Int): Long = Calendar.getInstance().apply {
-        add(Calendar.DAY_OF_YEAR, offsetDays)
-        set(Calendar.HOUR_OF_DAY, hour)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }.timeInMillis
-
-    /** Неделя демо-года (0…[DemoSignals.WEEKS]) для дня, который был [back] дней назад. */
-    private fun weekOf(back: Int): Int = ((365 - back) / 7).coerceIn(0, DemoSignals.WEEKS)
-
     private fun twoStages(back: Int) = back == 63 || back == 21 || back == -21
 
     private fun round(value: Double, step: Double) = Math.round(value / step) * step
@@ -240,13 +300,26 @@ class SeedDatabase(private val repository: TripleJumpRepository) {
     /**
      * Демо-дневник за год (считая от сегодняшнего дня), построенный так, чтобы в аналитике было что показать:
      * рост тройного к стартам и цели (одна достижима, другая нет), связь приседа и бега 30 м
-     * с тройным ([DemoSignals]), резкий спад в беге 60 м, всплеск времени тренировок, частые заступы, жалобы в заметках,
-     * пропуски и изменение веса. Повторный вызов на заполненной базе не создаёт дубликатов.
+     * с тройным ([DemoSignals]), замедление спринта, разные серии разбега, рост объёма на фоне снижения
+     * максимума в рывке. Повторный вызов на заполненной базе не создаёт дубликатов.
      */
-    suspend fun seedDemoData() {
+    suspend fun seedDemoData(now: Long = System.currentTimeMillis()) {
         val rnd = Random(2026)
-        val daysBack = 365
-        val meetValues = MEETS.filter { it.third > 0 }.associate { it.first to round(DemoSignals.meet(weekOf(it.third)), 0.01) }
+        val stateRandom = Random(2027)
+        // Одна опорная дата на весь набор, включая год с 29 февраля.
+        val today = Calendar.getInstance().apply { timeInMillis = startOfDay(now) }
+        val yearStart = (today.clone() as Calendar).apply { add(Calendar.YEAR, -1) }
+        val daysBack = yearStart.getActualMaximum(Calendar.DAY_OF_YEAR) -
+            yearStart.get(Calendar.DAY_OF_YEAR) + today.get(Calendar.DAY_OF_YEAR)
+        fun dayAt(offsetDays: Int, hour: Int): Long = (today.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_YEAR, offsetDays)
+            set(Calendar.HOUR_OF_DAY, hour)
+        }.timeInMillis
+        fun weekOf(back: Int) = ((daysBack - back) / 7).coerceIn(0, DemoSignals.WEEKS)
+
+        val meetValues = MEETS.filter { it.third > 0 }.associate { (name, _, back) ->
+            name to if (back == 21) 14.42 else round(DemoSignals.meet(weekOf(back)), 0.01)
+        }
 
         repository.inTransaction {
             // --- Профиль спортсмена (чужой заполненный профиль не затираем) ---
@@ -270,10 +343,17 @@ class SeedDatabase(private val repository: TripleJumpRepository) {
                 )
             }
 
-            // --- Вес за год: за последний месяц −2,6 кг (больше 3 %) — совет о весе ---
+            // Регулярные замеры и более заметное изменение веса за последний месяц.
             if (repository.getBodyMeasurements().first().isEmpty()) {
-                listOf(330 to 78.5, 240 to 78.0, 150 to 77.4, 60 to 77.0, 35 to 76.8, 2 to 74.2).forEach { (back, kg) ->
-                    repository.insertBodyMeasurement(BodyMeasurement(date = dayAt(-back, 8), heightCm = if (back == 330) 184.0 else null, weightKg = kg))
+                val dates = (daysBack downTo 40 step 14).toList()
+                val variation = listOf(0.0, 0.2, -0.1, 0.1)
+                val weights = dates.mapIndexed { i, back ->
+                    back to round(78.5 - 1.7 * i / dates.lastIndex + variation[i % variation.size], 0.1)
+                } + listOf(35 to 76.8, 24 to 76.1, 12 to 75.3, 2 to 74.2)
+                weights.forEach { (back, kg) ->
+                    repository.insertBodyMeasurement(BodyMeasurement(
+                        date = dayAt(-back, 8), heightCm = if (back == daysBack) 184.0 else null, weightKg = kg
+                    ))
                 }
             }
 
@@ -312,7 +392,13 @@ class SeedDatabase(private val repository: TripleJumpRepository) {
                 Exercise(name = drillName, defaultUnit = ResultUnit.NONE,
                     categoryName = ExerciseKinds.stored(C_JUMP + ExerciseKinds.separator + ExerciseKinds.TECH)))
             if (repository.getRunUpMeasurements().first().isEmpty()) {
-                listOf(110 to 104.0, 55 to 105.0, 27 to 105.5, 9 to 106.0).forEach { (back, length) ->
+                val lengths = listOf(
+                    daysBack to 101.0, 342 to 101.0, 320 to 101.5, 298 to 102.0, 276 to 101.5,
+                    254 to 102.0, 232 to 102.5, 210 to 102.5, 188 to 103.0, 166 to 103.5,
+                    144 to 103.0, 122 to 104.0, 100 to 104.0, 78 to 104.5, 55 to 105.0,
+                    32 to 105.5, 9 to 106.0
+                )
+                lengths.forEach { (back, length) ->
                     repository.insertRunUpMeasurement(RunUpMeasurement(date = dayAt(-back, 9), lengthFeet = length))
                 }
             }
@@ -363,8 +449,8 @@ class SeedDatabase(private val repository: TripleJumpRepository) {
                     )
                 }
             }
-            addPeriod("Общая подготовка", -365, -200, "#2E7D6B")
-            addPeriod("Специальная подготовка", -199, -90, "#2B5CA8")
+            addPeriod("Общая подготовка", -daysBack, -200, "#2E7D6B")
+            addPeriod("Специальная подготовка", -199, -41, "#2B5CA8")
             addPeriod("Скоростно-силовой блок", -150, -128, "#C79100")
             addPeriod("Предсоревновательный", -40, 21, "#B8471F")
 
@@ -375,31 +461,21 @@ class SeedDatabase(private val repository: TripleJumpRepository) {
             val meetDays = MEETS.flatMap { (_, _, back) -> if (twoStages(back)) listOf(back, back + 1) else listOf(back) }
             val planDays = (daysBack downTo 1).filter { back ->
                 val weekday = Calendar.getInstance().apply { timeInMillis = dayAt(-back, 10) }.get(Calendar.DAY_OF_WEEK)
-                back !in meetDays && WEEK_PLAN.containsKey(weekday)
+                when {
+                    back in meetDays -> false
+                    back <= 29 -> back in RECENT || back in RECENT_SKIPS
+                    else -> weekday in WEEK_PLAN
+                }
             }
-            val last = planDays.size - 1
-            // пропуски: несколько за год и три за последний месяц — совет о пропусках
-            val skips = mapOf(
-                20 to "Болезнь", 21 to "Болезнь", 95 to "Работа", 150 to "Отдых", 210 to "Погода",
-                last - 4 to "Болезнь", last - 8 to "Болезнь", last - 12 to "Учёба"
-            )
-            // жалобы в заметках двух из трёх последних тренировок — совет о заметках
-            val notes = mapOf(
-                last to "Тянет заднюю поверхность бедра после прыжков",
-                last - 2 to "Болит голеностоп на отталкивании"
-            )
-            // свежий Бег 60 м заметно хуже нормы — совет «резкий спад»
-            val lastThursday = planDays.lastOrNull { back ->
-                Calendar.getInstance().apply { timeInMillis = dayAt(-back, 10) }.get(Calendar.DAY_OF_WEEK) == Calendar.THURSDAY
-            }
+            val skips = mapOf(20 to "Болезнь", 21 to "Болезнь", 95 to "Работа", 150 to "Отдых", 210 to "Погода")
 
             planDays.forEachIndexed { idx, back ->
                 val date = dayAt(-back, 10)
                 if (startOfDay(date) in busyDays) return@forEachIndexed
                 val weekday = Calendar.getInstance().apply { timeInMillis = date }.get(Calendar.DAY_OF_WEEK)
-                val plan = WEEK_PLAN.getValue(weekday)
-
-                skips[idx]?.let { reason ->
+                val example = RECENT[back]
+                val skip = if (back <= 29) RECENT_SKIPS[back] else skips[idx]
+                skip?.let { reason ->
                     repository.insertTrainingSession(
                         TrainingSession(
                             date = date, trainingType = TrainingType.RECOVERY, intensity = 1, durationMinutes = 0,
@@ -409,36 +485,36 @@ class SeedDatabase(private val repository: TripleJumpRepository) {
                     return@forEachIndexed
                 }
 
+                val plan = example?.results?.keys?.toList() ?: WEEK_PLAN.getValue(weekday)
                 val week = weekOf(back)
                 val progress = (daysBack - back).toDouble() / daysBack
-                val type = when (weekday) {
+                val type = example?.type ?: when (weekday) {
                     Calendar.MONDAY, Calendar.FRIDAY -> TrainingType.STRENGTH
                     Calendar.TUESDAY -> TrainingType.TECHNICAL
                     Calendar.THURSDAY -> TrainingType.CONDITIONING
                     else -> TrainingType.JUMP
                 }
-                // последняя неделя заметно длиннее обычной — совет о нагрузке по времени
-                val duration = if (back <= 6) 160 + rnd.nextInt(3) * 10 else 70 + rnd.nextInt(5) * 10
-                val name = when (weekday) {
+                val duration = example?.minutes ?: (70 + rnd.nextInt(5) * 10)
+                val name = example?.title ?: when (weekday) {
                     Calendar.MONDAY -> "Силовая подготовка"
                     Calendar.TUESDAY -> "Техника с короткого разбега"
                     Calendar.THURSDAY -> "Скорость и ОФП"
                     Calendar.SATURDAY -> "Полный разбег"
                     else -> null
                 }
-                if (back <= 90) repository.saveWellbeing(DailyWellbeing(
-                    day = startOfDay(date), physical = if (idx in notes) 2 else 3 + rnd.nextInt(3),
-                    mental = if (idx in notes) 3 else 3 + rnd.nextInt(3), note = notes[idx]))
+                val physical = example?.physical ?: (3 + stateRandom.nextInt(3))
+                val mental = if (example != null) 4 else 3 + stateRandom.nextInt(3)
+                repository.saveWellbeing(DailyWellbeing(startOfDay(date), physical, mental, example?.note))
                 val sessionId = repository.insertTrainingSession(
                     TrainingSession(
                         date = date, trainingType = type, intensity = 6 + rnd.nextInt(4),
-                        customName = name, durationMinutes = duration, notes = notes[idx] ?: "", isSkipped = false, completed = true
+                        customName = name, durationMinutes = duration, notes = example?.note.orEmpty(), isSkipped = false, completed = true
                     )
                 )
 
                 for ((position, exName) in plan.withIndex()) {
                     val d = EXERCISES.first { it.name == exName }
-                    val plain = d.name == TripleJump.SHORT && week % 2 == 0
+                    val plain = example == null && d.name == TripleJump.SHORT && week % 2 == 0
                     val exId = if (plain) shortPlainId else idByName.getValue(exName.lowercase())
                     val lowerBetter = d.unit == ResultUnit.SECONDS
                     val step = when (d.unit) {
@@ -448,37 +524,52 @@ class SeedDatabase(private val repository: TripleJumpRepository) {
                         else -> 0.01
                     }
                     // сигналы для моделей; остальные упражнения — тренд и независимый шум
-                    val raw = when (d.name) {
+                    val raw = example?.results?.getValue(exName) ?: when (d.name) {
                         "Приседания со штангой" -> DemoSignals.squat(week)
                         "Бег 30 м" -> DemoSignals.sprint30(week)
                         TripleJump.FULL -> DemoSignals.jump(week)
-                        "Бег 60 м с хода" -> d.base + d.gain * progress + rnd.nextGaussian() * 0.03 +
-                            if (back == lastThursday) 0.45 else 0.0
+                        "Бег 60 м с хода" -> d.base + d.gain * progress + rnd.nextGaussian() * 0.03
                         else -> d.base + d.gain * progress + rnd.nextGaussian() * Math.abs(d.gain) * 0.08
                     }
                     val mode = when {
                         d.unit != ResultUnit.KG -> null
+                        example != null -> requireNotNull(example.mode)
                         (week + position) % 3 == 0 -> StrengthMode.MAXIMUM
                         else -> StrengthMode.VOLUME
                     }
                     val best = round(when {
+                        example != null -> raw
                         mode == StrengthMode.VOLUME -> raw * 0.75
                         plain -> raw - 0.25
                         else -> raw
                     }, step)
                     val sets = if (mode != null) d.sets else d.reps
                     val reps = if (mode == StrengthMode.VOLUME) d.reps else 1
-                    val marks = if (d.category == TripleJump.CATEGORY)
-                        List(sets) { i -> RunUpAttempt(boardFeet = when {
-                            i == 0 -> -0.5
-                            i == 1 -> 0.0
-                            else -> listOf(-0.5, 0.0, 0.0, 0.5)[rnd.nextInt(4)]
-                        }) } else null
+                    // Вторая попытка всегда зачётная. При заступе ниже оставляем ноль.
+                    val marks = when {
+                        d.category != TripleJump.CATEGORY -> null
+                        back <= 14 && d.name == TripleJump.SHORT ->
+                            if (back == 4) listOf(-0.5, -0.5, -1.0, -0.5) else listOf(-0.5, -0.5, 0.0, -0.5)
+                        back <= 14 ->
+                            if (back == 2) listOf(-1.0, 0.0, 0.5, -0.5) else listOf(0.5, -0.5, 0.0, -1.0)
+                        example != null -> listOf(-0.5, 0.0, 0.0, 0.0)
+                        else -> List(sets) { i ->
+                            when (i) {
+                                0 -> -0.5
+                                1 -> 0.0
+                                else -> listOf(-0.5, 0.0, 0.0, 0.5)[rnd.nextInt(4)]
+                            }
+                        }
+                    }?.map { RunUpAttempt(boardFeet = it) }
                     val results = when (mode) {
                         StrengthMode.VOLUME -> List(sets * reps) { best }
                         StrengthMode.MAXIMUM -> List(sets) { best - (sets - 1 - it) * 5.0 }
                         null -> List(sets) { i ->
-                            val drop = step * (1 + rnd.nextInt(3))
+                            val drop = when {
+                                example != null && d.unit == ResultUnit.M -> (4 + rnd.nextInt(18)) / 100.0
+                                example != null && lowerBetter -> (2 + rnd.nextInt(9)) / 100.0
+                                else -> step * (1 + rnd.nextInt(3))
+                            }
                             when {
                                 (marks?.get(i)?.boardFeet ?: 0.0) > 0 -> 0.0
                                 i == 1 -> best
@@ -496,21 +587,38 @@ class SeedDatabase(private val repository: TripleJumpRepository) {
                             inventoryName = d.invName, inventoryUnit = d.invUnit, inventoryValue = d.invValue,
                             inSpikes = d.name == TripleJump.SHORT && !plain,
                             runUpJson = marks?.let { RunUp.encodeAll(it) },
-                            attemptNotesJson = if (marks != null && back <= 30)
-                                AttemptNotes.encode(mapOf(AttemptNotes.exerciseKey(1) to "Попал в брусок, сохранил ритм")) else null
+                            attemptNotesJson = marks?.let {
+                                val note = when {
+                                    back <= 14 && d.name == TripleJump.SHORT -> "До линии осталось полстопы"
+                                    back <= 14 -> "Проверить длину последних шагов по видео"
+                                    week % 4 == 0 -> "Попал в брусок, сохранил ритм"
+                                    week % 4 == 1 -> "Последние шаги без подбора"
+                                    week % 4 == 2 -> "В шаге потерял скорость"
+                                    else -> "Сохранил равновесие после скачка"
+                                }
+                                AttemptNotes.encode(mapOf(AttemptNotes.exerciseKey(1) to note))
+                            }
                         )
                     )
                 }
-                if (weekday == Calendar.TUESDAY) {
+                if (TripleJump.SHORT in plan) {
                     repository.insertExerciseResult(ExerciseResult(
                         exerciseId = drillId, exerciseName = drillName, trainingSessionId = sessionId, date = date,
                         result = 0.0, resultUnit = ResultUnit.NONE, sessionPosition = plan.size,
                         sets = 3, reps = 5, notes = "Держать ритм между барьерами"))
                 }
 
-                // разбег по субботам последних пяти недель: заступы в 4 из 6 попыток — совет о переносе отметки
-                if (weekday == Calendar.SATURDAY && back <= 35) {
-                    val attempts = listOf(0.5, 0.0, 1.0, 0.5, -0.5, 0.5).map { RunUpAttempt(boardFeet = it) }
+                // Последние серии показывают устойчивый заступ и позволяют проверить сдвиг отметки.
+                if (TripleJump.FULL in plan) {
+                    val feet = when {
+                        back == 2 -> listOf(0.5, 0.5, 0.0, 0.5, 0.5, 0.5)
+                        back <= 14 -> listOf(0.5, 0.0, 0.5, 0.5, 0.0, 0.5)
+                        example != null -> listOf(0.0, -0.5, 0.0, 0.0, -0.5, 0.0)
+                        week % 3 == 0 -> listOf(-0.5, 0.0, -0.5, 0.0, 0.0, 0.5)
+                        week % 3 == 1 -> listOf(-1.0, -0.5, 0.0, 0.5, -0.5, 0.0)
+                        else -> listOf(0.0, 0.5, 0.0, 0.0, -0.5, 0.0)
+                    }
+                    val attempts = feet.map { RunUpAttempt(boardFeet = it) }
                     repository.insertExerciseResult(
                         ExerciseResult(
                             exerciseId = runUpId, exerciseName = RunUp.NAME, trainingSessionId = sessionId, date = date,
@@ -549,7 +657,9 @@ class SeedDatabase(private val repository: TripleJumpRepository) {
                     String.format(java.util.Locale.US, "%.2f, X, %.2f", it - 0.32, it - 0.18)
                 }
                 if (best != null) {
-                    repository.saveWellbeing(DailyWellbeing(startOfDay(date), physical = 4, mental = 5))
+                    val state = if (back == 21) DailyWellbeing(startOfDay(date), 4, 2, "Долго ждал вызова на финал")
+                        else DailyWellbeing(startOfDay(date), 4, 5)
+                    repository.saveWellbeing(state)
                     qualificationDay?.let { repository.saveWellbeing(DailyWellbeing(startOfDay(it), 4, 3, "Волнение перед отбором")) }
                 }
                 val compId = repository.insertCompetition(
@@ -565,16 +675,16 @@ class SeedDatabase(private val repository: TripleJumpRepository) {
                         qualificationRunUpJson = qualification?.let { marks(-0.5, 0.5, 0.0) },
                         runUpJson = best?.let {
                             when (back) {
-                                21 -> marks(-0.5, -0.5, 0.5, 0.0, -0.5, -1.0)
+                                21 -> marks(-0.5, -0.5, 0.5, -0.5, 0.0, -1.0)
                                 63 -> marks(0.0, 0.0, 0.5, 0.0, -0.5, 0.0)
                                 else -> marks(-0.5, 0.0, 0.5, 0.0, -0.5, 0.0)
                             }
                         },
                         attemptNotesJson = best?.let { AttemptNotes.encode(mapOf(
                             AttemptNotes.finalKey(2) to "Заступил на полстопы",
-                            AttemptNotes.finalKey(3) to "Сохранил скорость на последних шагах"
+                            AttemptNotes.finalKey(3) to if (back == 21) "Лучший прыжок, недоступ полстопы" else "Сохранил скорость на последних шагах"
                         )) },
-                        attemptsJson = attempts, placement = best?.let { "${1 + rnd.nextInt(4)} место" },
+                        attemptsJson = attempts, placement = best?.let { if (back == 21) "6 место" else "${1 + rnd.nextInt(4)} место" },
                         status = if (back > 0) CompetitionStatus.COMPLETED else CompetitionStatus.UPCOMING
                     )
                 )

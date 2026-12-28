@@ -1,6 +1,8 @@
 package com.example.diarytripeljump.data
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class DiaryPattern(val label: String) {
     NONE("Без узора"), DOTS("Точки"), TRACK("Беговые дорожки"), WAVES("Волны"), GRID("Сетка")
@@ -86,22 +88,77 @@ class AppPreferences(context: Context) {
 
     private fun controlKey(demo: Boolean) = if (demo) "correction_demo" else "correction_own"
 
+    private fun JSONObject.readPlan() = CorrectionPlan(
+        getString("id"), getString("title"), getString("unit"), getBoolean("lower"),
+        getDouble("baseline"), getLong("day"), getString("action"),
+        optJSONObject("story")?.let {
+            CorrectionStory(it.getString("context"), it.getString("hypothesis"),
+                it.getString("effect"), it.getString("check"),
+                it.optLong("seriesRowId").takeIf { id -> id > 0 },
+                it.optLong("competitionId").takeIf { id -> id > 0 },
+                IssueKind.entries.find { kind -> kind.name == it.optString("kind") })
+        })
+
+    private fun CorrectionPlan.toJson() = JSONObject()
+        .put("id", id).put("title", title).put("unit", unit)
+        .put("lower", lower).put("baseline", baseline).put("day", day).put("action", action)
+        .put("story", story?.let {
+            JSONObject().put("context", it.context).put("hypothesis", it.hypothesis)
+                .put("effect", it.effect).put("check", it.check)
+                .put("seriesRowId", it.seriesRowId).put("competitionId", it.competitionId)
+                .put("kind", it.kind?.name)
+        })
+
     internal fun correctionPlan(demo: Boolean): CorrectionPlan? {
         val saved = prefs.getString(controlKey(demo), null) ?: return null
-        return runCatching {
-            val json = org.json.JSONObject(saved)
-            CorrectionPlan(json.getString("id"), json.getString("title"), json.getString("unit"),
-                json.getBoolean("lower"), json.getDouble("baseline"), json.getLong("day"), json.getString("action"))
-        }.getOrNull()
+        return runCatching { JSONObject(saved).readPlan() }.getOrNull()
     }
 
     internal fun saveCorrectionPlan(demo: Boolean, plan: CorrectionPlan?) {
-        val saved = plan?.let {
-            org.json.JSONObject().put("id", it.id).put("title", it.title).put("unit", it.unit)
-                .put("lower", it.lower).put("baseline", it.baseline).put("day", it.day)
-                .put("action", it.action).toString()
+        prefs.edit().putString(controlKey(demo), plan?.toJson()?.toString()).apply()
+    }
+
+    internal fun correctionIssues(demo: Boolean): Map<String, CorrectionIssue> {
+        val saved = prefs.getString(controlKey(demo) + "_issues", null) ?: return emptyMap()
+        val items = runCatching { JSONArray(saved) }.getOrNull() ?: return emptyMap()
+        return buildMap {
+            for (i in 0 until items.length()) {
+                val json = items.optJSONObject(i) ?: continue
+                val issue = runCatching {
+                    val plan = json.getJSONObject("plan").readPlan()
+                    CorrectionIssue(json.getString("title"), plan,
+                        json.getLong("firstSeen"),
+                        IssuePriority.entries.find { it.name == json.optString("priority") } ?: IssuePriority.NORMAL,
+                        json.optBoolean("favorite"), json.optLong("closedOn").takeIf { !json.isNull("closedOn") },
+                        json.optBoolean("reopened"),
+                        json.optJSONArray("facts")?.let { facts ->
+                            (0 until facts.length()).mapNotNull { index ->
+                                val pair = facts.optJSONArray(index) ?: return@mapNotNull null
+                                pair.optString(0) to pair.optString(1)
+                            }
+                        }.orEmpty())
+                }.getOrNull() ?: continue
+                put(issue.key, issue)
+            }
         }
-        prefs.edit().putString(controlKey(demo), saved).apply()
+    }
+
+    internal fun saveCorrectionIssues(demo: Boolean, issues: Collection<CorrectionIssue>) {
+        val entries = JSONArray()
+        for (issue in issues) {
+            entries.put(JSONObject().put("title", issue.title).put("plan", issue.plan.toJson())
+                .put("firstSeen", issue.firstSeen)
+                .put("priority", issue.priority.name).put("favorite", issue.favorite)
+                .put("closedOn", issue.closedOn).put("reopened", issue.reopened)
+                .put("facts", JSONArray().apply {
+                    issue.facts.forEach { (label, value) -> put(JSONArray().put(label).put(value)) }
+                }))
+        }
+        prefs.edit().putString(controlKey(demo) + "_issues", entries.toString()).apply()
+    }
+
+    internal fun clearDemoCorrection() {
+        prefs.edit().remove(controlKey(true)).remove(controlKey(true) + "_issues").apply()
     }
 
     private fun bestKey(demo: Boolean) = if (demo) "known_best_demo" else "known_best_own"

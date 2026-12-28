@@ -7,23 +7,31 @@ import kotlin.math.abs
 
 internal const val START_REALIZATION = "start:realization"
 
+internal data class CorrectionSteps(val problem: String, val cause: String, val action: String)
+
 internal data class CorrectionAdvice(
     val title: String,
     val context: String,
     val facts: List<Pair<String, String>>,
     val hypothesis: String,
+    val effect: String,
     val action: String,
     val check: String,
-    val target: CorrectionPlan
+    val target: CorrectionPlan,
+    val seriesRowId: Long? = null,
+    val competitionId: Long? = null,
+    val kind: IssueKind = target.issueKind()
 ) {
-    val control get() = target.copy(action = action + "\n\n" + check)
+    val steps get() = CorrectionSteps(problem = effect, cause = hypothesis, action = action)
+    val control = target.copy(action = action,
+        story = CorrectionStory(context, hypothesis, effect, check, seriesRowId, competitionId, kind))
 }
 
 private fun dayText(date: Long) = SimpleDateFormat("d MMM yyyy", Locale("ru")).format(Date(date))
 private fun decimal(number: Double) = String.format(Locale("ru"), "%.1f", number)
 private fun feet(number: Double) = String.format(Locale("ru"), "%.2f ст.", number)
 
-internal data class BoardSeries(val day: Long, val name: String, val shots: List<RunUpShot>) {
+internal data class BoardSeries(val day: Long, val name: String, val shots: List<RunUpShot>, val rowId: Long) {
     val view = RunUpTarget.build(shots, RunUpScope.All, day)
     fun valueFor(id: String): Double? {
         if (shots.size < RunUpTarget.MIN_FOR_ADVICE) return null
@@ -40,11 +48,10 @@ internal data class BoardSeries(val day: Long, val name: String, val shots: List
 /** Перенос указан рядом с попыткой. Пограничную попытку в новую серию не включаем. */
 internal fun lastBoardSeries(name: String, row: ExerciseResult): BoardSeries {
     val attempts = RunUp.decode(row.runUpJson)
-    val moved = attempts.indexOfLast { (it.moveFeet ?: 0.0) != 0.0 || (it.moveCm ?: 0.0) != 0.0 }
-    val shots = attempts.drop(moved + 1).mapNotNull { mark ->
+    val shots = attempts.drop(attempts.lastMarkStart()).mapNotNull { mark ->
         mark.boardFeet?.takeIf { it.isFinite() }?.let { RunUpShot(row.date, it, false) }
     }
-    return BoardSeries(row.date, name, shots)
+    return BoardSeries(row.date, name, shots, row.id)
 }
 
 private fun BoardSeries.advice(today: Long): CorrectionAdvice? {
@@ -75,7 +82,7 @@ private fun BoardSeries.advice(today: Long): CorrectionAdvice? {
         })
         add("Разброс" to feet(spread))
         if (moveBack || moveCloser) {
-            add("При том же ритме" to ("Заступы " + board.fouls + " → " + preview.fouls +
+            add("Расчёт при сдвиге на ½ стопы" to ("Заступы " + board.fouls + " → " + preview.fouls +
                 ", недоступы " + board.shorts + " → " + preview.shorts))
         }
     }
@@ -93,24 +100,36 @@ private fun BoardSeries.advice(today: Long): CorrectionAdvice? {
     val plan = CorrectionPlan(id, measure + " · " + name, if (moveBack) "%" else "ст.", true,
         valueFor(id) ?: return null, today, "")
     return CorrectionAdvice(
-        if (moveBack || moveCloser) "Проверить отметку разбега" else "Стабилизировать последние шаги",
-        name + " · " + dayText(day), facts,
-        when {
-            moveBack -> "Стопа регулярно оказывается за линией при небольшом разбросе. Начало разбега может быть слишком близко к бруску."
-            moveCloser -> "Стопа стабильно не доходит до линии. Возможно, исходная отметка слишком далеко от бруска."
-            spread > 0.25 -> "Попадания заметно различаются. Причиной может быть переменный ритм последних шагов. Перенос отметки сам по себе разброс не уменьшит."
-            else -> "По этой серии сдвиг на полстопы не даёт явного выигрыша. Проверьте повторяемость старта и ритм перед бруском."
+        title = when {
+            moveBack -> "Повторяющиеся заступы"
+            moveCloser -> "Повторяющиеся недоступы"
+            else -> "Нестабильное попадание"
         },
-        when {
-            moveBack -> "На тренировке попробуйте отнести начало разбега на 0,5 стопы от бруска. Сохраните число шагов и привычный ритм."
-            moveCloser -> "На тренировке попробуйте поднести начало разбега на 0,5 стопы к бруску. Если появились заступы, верните прежнюю отметку."
-            else -> "Оставьте отметку на месте. Сделайте серию с одинаковым стартом и снимите сбоку последние три шага. Проверьте, не приходится ли тянуться к бруску."
+        context = name + " · " + dayText(day),
+        facts = facts,
+        hypothesis = when {
+            moveBack -> "Начало разбега может быть слишком близко к бруску. Разброс всего ${feet(spread)}"
+            moveCloser -> "Начало разбега может быть слишком далеко от бруска. Разброс всего ${feet(spread)}"
+            spread > 0.25 -> "Ритм последних шагов может меняться от попытки к попытке."
+            else -> "По одним попаданиям нельзя отличить ошибку отметки от изменения ритма шагов."
         },
-        when {
-            moveBack -> "Запишите 4 контрольных разбега. Сравните долю заступов и среднее расстояние до линии. Если недоступы выросли, вернитесь к исходной отметке."
-            moveCloser -> "Запишите 4 разбега. Цель — меньшее расстояние до линии без новых заступов."
-            else -> "Запишите 4 разбега с одной отметки. Сравните разброс с " + feet(spread) + " и убедитесь, что заступов не стало больше."
-        }, plan
+        effect = when {
+            moveBack -> "Заступов — ${board.fouls} из ${shots.size}. Обычно стопа за линией на ${feet(board.median)}"
+            moveCloser -> "Недоступов — ${board.shorts} из ${shots.size}. Обычно до линии остаётся ${feet(-board.median)}"
+            else -> "Разброс — ${feet(spread)}\nЗаступов — ${board.fouls}, недоступов — ${board.shorts} из ${shots.size}."
+        },
+        action = when {
+            moveBack -> "Повторите серию с прежней отметки. Нажмите «Показать разбег» и проверьте, что изменилось бы, если отнести её на ½ стопы при том же ритме."
+            moveCloser -> "Повторите серию с прежней отметки. Нажмите «Показать разбег» и проверьте, что изменилось бы, если поднести её на ½ стопы при том же ритме."
+            else -> "Запишите четыре разбега с одной отметки. Сравните последние шаги на видео сбоку."
+        },
+        check = when {
+            moveBack -> "Проверьте, повторяется ли смещение в новых сериях. Сравните долю заступов и расстояние до линии."
+            moveCloser -> "Проверьте, уменьшилось ли среднее расстояние до линии без новых заступов."
+            else -> "Сравните разброс и долю заступов в сериях с одной отметки."
+        },
+        target = plan,
+        seriesRowId = rowId
     )
 }
 
@@ -123,6 +142,17 @@ private fun CorrectionSignal.fact(): Pair<String, String> {
     }
     val from = previous?.let { number(it) + " → " }.orEmpty()
     return plan.title to (from + number(plan.baseline) + " " + unit)
+}
+
+private fun CorrectionSignal.effect(): String {
+    val before = previous
+    if (before != null && (isSprint() || isJump())) {
+        val change = preparationValue(abs(plan.baseline - before), plan.unit)
+        val direction = if (isSprint()) "медленнее" else "короче"
+        return "${plan.title} — $direction на $change ${plan.unit}"
+    }
+    val (name, values) = fact()
+    return "$name — $values"
 }
 
 private fun CorrectionSignal.gained(): Boolean {
@@ -140,25 +170,26 @@ private fun CorrectionSignal.isJump() = plan.unit in listOf("м", "см") &&
 private fun loadGrew(before: Double, after: Double) = before > 0 && after >= before * 1.10 - 1e-9
 
 private fun loadFacts(
-    sessions: List<TrainingWithExercises>, today: Long, loads: Map<String, Pair<Double, Double>>
+    sessions: CorrectionLoad, loads: Map<String, Pair<Double, Double>>
 ): List<Pair<String, String>> = buildList {
-    val middle = offsetDate(today, -14)
-    val first = offsetDate(today, -29)
-    val prior = sessions.filter { it.training.date in first until middle }
-    val recent = sessions.filter { it.training.date >= middle }
-    if (prior.isNotEmpty() && recent.isNotEmpty()) {
-        if ((prior + recent).all { (it.training.durationMinutes ?: 0) > 0 }) {
-            val a = prior.sumOf { it.training.durationMinutes ?: 0 }
-            val b = recent.sumOf { it.training.durationMinutes ?: 0 }
-            if (loadGrew(a.toDouble(), b.toDouble())) add("Время тренировок" to (a.toString() + " → " + b + " мин (+" + decimal((b - a) * 100.0 / a) + " %)"))
-        } else if (recent.size > prior.size) {
-            add("Занятия" to (prior.size.toString() + " → " + recent.size))
-        }
+    if (sessions.minutes != null) {
+        val (a, b) = sessions.minutes
+        if (loadGrew(a.toDouble(), b.toDouble())) add("Время тренировок" to
+            (a.toString() + " → " + b + " мин (+" + decimal((b - a) * 100.0 / a) + " %)"))
+    } else if (sessions.earlier > 0 && sessions.recent > sessions.earlier) {
+        add("Занятия" to (sessions.earlier.toString() + " → " + sessions.recent))
     }
     val a = loads.values.sumOf { it.first }
     val b = loads.values.sumOf { it.second }
     if (loadGrew(a, b)) add("Тоннаж общих упражнений" to
         (formatNumber(a) + " → " + formatNumber(b) + " кг (+" + decimal((b - a) * 100 / a) + " %)"))
+}
+
+/** Берём именно этап лучшего результата. X в протоколе не определяет положение стопы. */
+internal fun Competition.boardAtBestStage(today: Long): Pair<CompetitionAttempt, List<Double>>? {
+    val best = datedAttempts(today).maxByOrNull { it.value } ?: return null
+    val marks = RunUp.decode(if (best.qualification) qualificationRunUpJson else runUpJson)
+    return best to marks.mapNotNull { it.boardFeet?.takeIf { value -> value.isFinite() } }
 }
 
 private fun startAdvice(
@@ -169,9 +200,7 @@ private fun startAdvice(
     val percent = review.realization ?: return null
     if (review.days < 2 || percent > 100.0 - PrepAnalysis.NOTABLE_PERCENT) return null
     val competition = start.competition
-    val attempt = competition.datedAttempts(today).maxByOrNull { it.value } ?: return null
-    val marks = RunUp.decode(if (attempt.qualification) competition.qualificationRunUpJson else competition.runUpJson)
-    val feet = marks.mapNotNull { it.boardFeet?.takeIf { value -> value.isFinite() } }
+    val (attempt, feet) = competition.boardAtBestStage(today) ?: return null
     val fouls = feet.count { it > 0 }
     val short = feet.count { it <= -RunUpTarget.TOLERANCE }
     val day = startOfDay(start.resultDate)
@@ -197,34 +226,54 @@ private fun startAdvice(
         if (previous.isNotEmpty() && last.isNotEmpty()) add("Занятия за предпоследнюю и последнюю недели" to
             (previous.size.toString() + " → " + last.size))
     }
+    val frequentFouls = feet.size >= 3 && fouls * 3 >= feet.size
+    val frequentShorts = feet.size >= 3 && short * 2 > feet.size
+    val lowMood = mood != null && priorMood != null && mood <= priorMood - 1
+    val moreSessions = previous.isNotEmpty() && last.size > previous.size
     val (why, action) = when {
-        feet.size >= 3 && fouls * 3 >= feet.size ->
-            "Заступы оставили меньше зачётных попыток. Возможно, на соревновательной скорости меняется ритм разбега." to
-                "Смоделируйте первые три попытки старта с обычными паузами. Запишите каждое попадание. Сравните разбег первой зачётной попытки и заступа."
-        feet.size >= 3 && short * 2 > feet.size ->
-            "На большинстве попыток осталось расстояние до линии. Возможна потеря части результата на отталкивании." to
-                "Повторите три разбега в соревновательном ритме. Снимите последние шаги сбоку и сравните место постановки стопы с тренировочными попытками."
-        mood != null && priorMood != null && mood <= priorMood - 1 ->
-            "В день выступления оценка настроения была ниже обычной. Стоит проверить, как ожидание старта влияет на привычный ритм." to
-                "На следующем контроле повторите соревновательную разминку, время ожидания и три попытки. Отметьте настроение перед первой попыткой."
-        previous.isNotEmpty() && last.size > previous.size ->
-            "В последнюю неделю занятий было больше. Возможно, перед выступлением не хватило времени на восстановление." to
-                "С тренером сравните последние семь дней с подготовкой к удачному старту. Проверьте, где стояла последняя тяжёлая тренировка и сколько было отдыха."
-        else -> "По одной разнице нельзя определить причину. Возможны отличия в разбеге, условиях или выполнении перехода от скачка к шагу." to
-            "Сравните видео лучшего тренировочного и соревновательного прыжка. Проверьте попадание на брусок, последние три шага и переход от скачка к шагу."
+        frequentFouls ->
+            "Заступы ($fouls из ${feet.size}) могли ограничить число зачётных попыток." to
+                "Сравните на видео последние шаги при заступе и при точном попадании. Отметьте различия в дневнике."
+        frequentShorts ->
+            "Недоступы от ¼ стопы ($short из ${feet.size}) могли сократить зачётную дальность." to
+                "Снимите сбоку три разбега в соревновательном ритме. Сравните постановку стопы с удачным прыжком на тренировке."
+        lowMood ->
+            "Настроение в день выступления ниже обычного ($mood из 5). По оценке нельзя определить, повлияло ли это на прыжок." to
+                "Сравните заметки о разминке и ожидании на двух стартах. В следующий раз отметьте настроение перед первой попыткой."
+        moreSessions ->
+            "Число занятий за неделю выросло с ${previous.size} до ${last.size}. Перед стартом могло не хватить отдыха." to
+                "Сравните с тренером последние семь дней перед этим и удачным стартом. Проверьте интервал от тяжёлой тренировки до выступления."
+        else -> "По доступным записям причину разницы определить нельзя." to
+            "Сравните видео двух лучших прыжков на тренировке и на старте. Проверьте последние три шага и переход к шагу."
+    }
+    // При нескольких сигналах меняем за один раз только одно условие.
+    val additional = when {
+        (frequentFouls || frequentShorts) && lowMood ->
+            "Настроение в день старта ниже обычного ($mood из 5). Связь с результатом пока неясна."
+        (frequentFouls || frequentShorts || lowMood) && moreSessions ->
+            "Число занятий за неделю выросло с ${previous.size} до ${last.size}. Могло не хватить отдыха."
+        else -> null
     }
     val stage = if (!competition.hasQualification) "" else if (attempt.qualification) " · Квалификация" else " · Финал"
-    return CorrectionAdvice("Реализация на старте", competition.name + stage + " · " + dayText(day),
-        facts, why, action, "На следующем старте сравните реализацию с " + decimal(percent) +
-            " %. Новый ориентир рассчитаем по тренировкам перед тем стартом.",
-        CorrectionPlan(START_REALIZATION, "Реализация на старте", "%", false, percent, today, ""))
+    return CorrectionAdvice(
+        title = "Реализация на старте",
+        context = competition.name + stage + " · " + dayText(day),
+        facts = facts,
+        hypothesis = listOfNotNull(why, additional).joinToString("\n"),
+        effect = "На старте ${metres(start.result)}. Это на ${metres(reference - start.result)} меньше тренировочного ориентира ${metres(reference)}.",
+        action = action,
+        check = "Сравните реализацию на следующем старте с ${decimal(percent)} %. Ориентир — среднее трёх лучших прыжков с полного разбега за 30 дней до выступления.",
+        target = CorrectionPlan(START_REALIZATION, "Реализация на старте", "%", false, percent, today, ""),
+        competitionId = competition.id
+    )
 }
 
 private fun exerciseAdvice(
     signal: CorrectionSignal, matchingLoad: Pair<Double, Double>?, period: String
 ): CorrectionAdvice {
     val plan = signal.plan
-    val goal = preparationValue(requireNotNull(signal.previous), plan.unit) + " " + plan.unit
+    val before = preparationValue(requireNotNull(signal.previous), plan.unit)
+    val goal = "$before ${plan.unit}"
     val heavier = matchingLoad != null && loadGrew(matchingLoad.first, matchingLoad.second)
     val facts = buildList {
         add(signal.fact())
@@ -232,85 +281,121 @@ private fun exerciseAdvice(
             formatNumber(matchingLoad.second) + " кг"))
     }
     val (why, action) = when {
-        heavier -> "При росте объёма максимум снизился. Возможно, к тяжёлым подходам накопилась усталость." to
-            "Обсудите с тренером сокращение одного объёмного подхода. Не добавляйте попытки на максимум вне плана. Сравните результат на следующей плановой проверке."
-        signal.isSprint() -> "Время могло вырасти из-за неполного восстановления или смены способа замера." to
-            "После обычного отдыха повторите тот же отрезок с одинаковым стартом, покрытием и хронометражем. Запишите две попытки с полным восстановлением."
-        signal.isJump() -> "Мог измениться ритм отталкивания или качество выполнения на фоне усталости." to
-            "После обычной разминки повторите три попытки в одинаковых условиях. Снимите сбоку опорную фазу и сравните с удачной попыткой."
-        plan.unit == "кг" -> "На максимум влияют порядок упражнений и отдых перед подходом." to
-            "На следующей плановой проверке сохраните порядок упражнений, амплитуду и паузы между подходами. Отдельно запишите вес лучшего подхода."
-        else -> "Возможно, изменились условия выполнения или степень утомления к началу упражнения." to
-            "На следующем занятии повторите упражнение в том же месте тренировки после привычной разминки. Запишите условия и лучший результат."
+        heavier -> "Тоннаж вырос. К тяжёлым подходам могла накопиться усталость." to
+            "Сравните, сколько работы было до тяжёлого подхода в оба дня. В плановый день запишите порядок подходов и паузы."
+        signal.isSprint() -> "На время могли повлиять неполный отдых или смена хронометража." to
+            "Повторите два отрезка с полным отдыхом. Сохраните старт, покрытие и способ замера."
+        signal.isJump() -> "Могли отличаться условия отталкивания. По одной дальности причину не определить." to
+            "После привычной разминки сделайте три прыжка. Снимите отталкивание сбоку и сравните с удачной попыткой."
+        plan.unit == "кг" -> "Перед тяжёлым подходом могло не хватить отдыха." to
+            "На плановой проверке сохраните порядок упражнений и паузы. Запишите вес лучшего подхода."
+        else -> "Могли измениться условия или степень усталости к началу упражнения." to
+            "Повторите упражнение после привычной разминки на том же этапе тренировки. Запишите условия и результат."
     }
-    return CorrectionAdvice(plan.title, period, facts, why, action,
-        "За три контрольных дня сравните медиану лучших результатов с первым отрезком. Ориентир — $goal.", plan)
+    val change = when {
+        signal.isSprint() -> "Время выросло"
+        signal.isJump() -> "Дальность снизилась"
+        plan.unit == "кг" -> "Максимум снизился"
+        else -> "Результат снизился"
+    }
+    return CorrectionAdvice(
+        title = plan.title, context = period, facts = facts, hypothesis = why,
+        effect = "$change с $before до ${preparationValue(plan.baseline, plan.unit)} ${plan.unit}.",
+        action = action,
+        check = "Сравните медиану лучших результатов за три дня с прежним уровнем — $goal.",
+        target = plan
+    )
 }
 
 internal fun correctionAdvice(
-    signals: List<CorrectionSignal>, boardSeries: List<BoardSeries>, loads: Map<String, Pair<Double, Double>>,
-    completed: List<TrainingWithExercises>, sessions: List<TrainingWithExercises>,
+    signals: List<CorrectionSignal>, recentSeries: List<BoardSeries>, loads: Map<String, Pair<Double, Double>>,
+    completed: CorrectionLoad, sessions: List<TrainingWithExercises>,
     start: StartWithResult?, review: JumpReview?,
     ratings: List<DailyWellbeing>, today: Long
 ): List<CorrectionAdvice> = buildList<CorrectionAdvice> {
     val first = offsetDate(today, -29)
-    val period = dayText(first) + " — " + dayText(today) + " · первые и последние 15 дней"
+    val period = dayText(first) + " — " + dayText(today)
     val declining = signals.filter { it.attention && it.previous != null && it.isExercise() }
     val state = signals.filter { it.attention && it.plan.id.startsWith("wellbeing:") }
-    val load = loadFacts(completed, today, loads)
+    val load = loadFacts(completed, loads)
     val recovery = state.minByOrNull { it.plan.baseline }
     val gain = signals.firstOrNull { it.plan.id.startsWith(StrengthMode.MAXIMUM.prefix) && it.gained() }
     val transfer = declining.filter { it.isSprint() || it.isJump() }
     val speedTarget = transfer.firstOrNull { it.isSprint() } ?: transfer.firstOrNull()
     val checkRecovery = recovery != null || (load.isNotEmpty() && declining.size >= 2)
+    val covered = mutableSetOf<String>()
     if (checkRecovery) {
         val target = recovery ?: declining.firstOrNull { it != speedTarget } ?: declining.first()
-        val facts = state.map { it.fact() } + load + declining.take(2).map { it.fact() }
+        val related = declining.filterNot { gain != null && it == speedTarget }
+            .sortedByDescending { it == target }.take(if (recovery == null) 2 else 1)
+        val symptoms = state.sortedByDescending { it == target } + related
         val why = when {
-            load.isNotEmpty() -> "При возросшей нагрузке может не хватать отдыха между занятиями. Проверьте, как распределены тяжёлые дни."
-            declining.isNotEmpty() -> "Оценки состояния и результаты упражнений дают повод проверить восстановление между тяжёлыми занятиями."
-            else -> "Изменение самочувствия может быть связано со сном, стрессом или усталостью. По одной шкале источник определить нельзя."
-        }
-        add(CorrectionAdvice("Восстановление", period, facts, why,
-            if (load.isEmpty() && declining.isEmpty())
-                "Запишите продолжительность сна и ощущения после разминки. Если состояние остаётся низким, обсудите с тренером облегчение ближайшей тренировки."
-            else "До следующей интенсивной работы обсудите с тренером замену тяжёлого блока на лёгкую техническую работу или дополнительный день отдыха.",
-            if (recovery != null) "В следующие три дня с записями отмечайте состояние в одно и то же время. Проверьте, выросла ли оценка по шкале «" + target.plan.title + "»."
-            else "После отдыха повторите контрольное упражнение «" + target.plan.title + "» в тех же условиях. Сравните три дня с исходным уровнем.",
-            target.plan))
-    }
-    val recent = offsetDate(today, -14)
-    boardSeries.filter { it.day >= recent }.groupBy { it.name }.values
-        .map { it.last() }.sortedByDescending { it.day }.forEach { series ->
-            val tip = series.advice(today)
-            if (tip != null) add(tip)
-            else {
-                val alerts = signals.filter { it.attention && (it.plan.id == "foul:" + series.name ||
-                    it.plan.id == "spread:" + series.name) }
-                if (alerts.isNotEmpty()) add(CorrectionAdvice("Перепроверить разбег · " + series.name,
-                    period, alerts.map { it.fact() },
-                    "Есть отклонения по дням, но последняя серия не подтверждает устойчивый сдвиг отметки. На разброс могли повлиять изменения старта.",
-                    "Оставьте отметку на месте. Запишите четыре разбега подряд с одинаковой длиной и привычным ритмом.",
-                    "Сравните долю заступов и разброс. Не переносите отметку по среднему нескольких разных серий.",
-                    alerts.first().plan))
+            load.isNotEmpty() -> {
+                val (label, values) = load.first()
+                "$label — $values. Между занятиями могло не хватить отдыха."
             }
+            target.plan.id == "wellbeing:mental" -> "На настроение могли повлиять и нагрузка, и события вне тренировок. В записях недостаточно данных, чтобы их различить."
+            else -> "Возможно, между занятиями было меньше времени на отдых. Одних оценок для вывода недостаточно."
         }
+        add(CorrectionAdvice(
+            title = "Восстановление",
+            kind = IssueKind.RECOVERY,
+            context = period,
+            facts = load + symptoms.map { it.fact() },
+            hypothesis = why,
+            effect = symptoms.joinToString("\n") { it.effect() },
+            action = when {
+                load.isEmpty() && declining.isEmpty() ->
+                    "Запишите, сколько спали и как чувствуете себя после разминки. Сравните оценки после дня отдыха."
+                else -> "Сравните паузы между занятиями в эти периоды. На следующей тренировке запишите самочувствие до разминки и результат после неё."
+            },
+            check = if (recovery != null) "В следующие три дня с записями отмечайте состояние в одно время. Сравните оценки по шкале «${target.plan.title}»."
+                else "Повторите «${target.plan.title}» в одинаковых условиях в три разных дня.",
+            target = target.plan
+        ))
+        covered.addAll(related.map { it.plan.id })
+    }
+    recentSeries.forEach { series ->
+        val tip = series.advice(today)
+        if (tip != null) add(tip)
+        else {
+            val alerts = signals.filter { it.attention && (it.plan.id == "foul:" + series.name ||
+                it.plan.id == "spread:" + series.name) }
+            if (alerts.isNotEmpty()) add(CorrectionAdvice(
+                title = "Повторяемость разбега",
+                context = series.name + " · " + period,
+                facts = alerts.map { it.fact() },
+                hypothesis = "При разных стартовых отметках или разном ритме попадания могут отличаться. Последней серии недостаточно для переноса отметки.",
+                effect = alerts.joinToString("\n") { it.effect() },
+                action = "Оставьте отметку на месте. Запишите четыре разбега подряд с одинакового старта.",
+                check = "Сравните долю заступов и разброс за следующие три дня с записями.",
+                target = alerts.first().plan
+            ))
+        }
+    }
     if (gain != null && speedTarget != null) {
         val target = speedTarget
         val goal = preparationValue(requireNotNull(target.previous), target.plan.unit) + " " + target.plan.unit
         val additional = signals.firstOrNull { other ->
-            other != target && (if (target.isSprint()) other.isJump() else other.isSprint()) &&
+            other != target && other.plan.id !in covered &&
+                (if (target.isSprint()) other.isJump() else other.isSprint()) &&
                 other.previous?.let { if (other.plan.lower) other.plan.baseline > it else other.plan.baseline < it } == true
         }
-        add(CorrectionAdvice(if (target.isSprint()) "Сила растёт, скорость снизилась" else "Сила растёт, прыжок стал короче", period,
-            listOfNotNull(gain.fact(), target.fact(), additional?.fact()),
-            "Рост максимума пока не отразился на взрывной работе. Возможны усталость после силовой тренировки или недостаток скоростной работы.",
-            if (checkRecovery) "Сначала проверьте восстановление. После отдыха выполните контрольное упражнение до силового блока и сравните с обычным порядком. Не увеличивайте нагрузку."
-            else "По согласованию с тренером выполните контрольное упражнение до тяжёлой силовой работы. Сохраните объём и полностью отдыхайте между попытками.",
-            "Повторите «" + target.plan.title + "» после отдыха. Ориентир для трёх контрольных дней — $goal.", target.plan))
+        val effects = listOfNotNull(target, additional)
+        add(CorrectionAdvice(
+            title = if (target.isSprint()) "Сила и скорость" else "Сила и прыжок",
+            kind = IssueKind.TRANSFER,
+            context = period,
+            facts = listOf(gain.fact()) + effects.map { it.fact() },
+            hypothesis = "${gain.plan.title} — ${gain.fact().second}. На результат могли повлиять порядок упражнений и паузы. По этим цифрам связь неясна.",
+            effect = effects.joinToString("\n") { it.effect() },
+            action = "Сравните дни, когда выполняли «${target.plan.title}» до и после силовой работы. В следующий раз отметьте порядок упражнений и отдых между попытками.",
+            check = "Сравните три дня с прежним результатом. Ориентир — $goal.",
+            target = target.plan
+        ))
+        covered.addAll(effects.map { it.plan.id })
     }
     if (start != null && review != null) startAdvice(start, review, ratings, sessions, today)?.let { add(it) }
-    val covered = map { it.target.id }.toSet()
     declining.filter { it.plan.id !in covered }.forEach {
         add(exerciseAdvice(it, loads[it.plan.id.baseExerciseId()], period))
     }

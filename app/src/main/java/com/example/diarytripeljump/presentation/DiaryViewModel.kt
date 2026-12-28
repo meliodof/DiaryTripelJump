@@ -203,9 +203,40 @@ class DiaryViewModel(
     private val _correctionPlan = MutableStateFlow(preferences.correctionPlan(demoDiary))
     internal val correctionPlan = _correctionPlan.asStateFlow()
 
+    private val _issueHistory = MutableStateFlow(preferences.correctionIssues(demoDiary))
+    internal val issueHistory = _issueHistory.asStateFlow()
+
     internal fun setCorrectionPlan(plan: CorrectionPlan?) {
+        // Взять закрытый показатель на контроль можно и со вкладки «Показатели».
+        if (plan != null) {
+            val old = _issueHistory.value[plan.issueKey]
+            if (old?.closedOn != null) updateIssue(old.reopen())
+        }
         preferences.saveCorrectionPlan(demoDiary, plan)
         _correctionPlan.value = plan
+    }
+
+    internal fun observeIssues(advice: List<CorrectionAdvice>) {
+        val history = _issueHistory.value
+        val rows = correctionIssues(advice, _correctionPlan.value, history)
+        saveIssues(history + rows.associate { it.issue.key to it.issue })
+    }
+
+    internal fun updateIssue(issue: CorrectionIssue) {
+        if (issue.closedOn != null && _correctionPlan.value?.issueKey == issue.key) setCorrectionPlan(null)
+        saveIssues(_issueHistory.value + (issue.key to issue))
+    }
+
+    private fun saveIssues(history: Map<String, CorrectionIssue>) {
+        if (_issueHistory.value == history) return
+        preferences.saveCorrectionIssues(demoDiary, history.values)
+        _issueHistory.value = history
+    }
+
+    internal fun onDemoReset() {
+        if (!demoDiary) return
+        _correctionPlan.value = null
+        _issueHistory.value = emptyMap()
     }
 
     private val _comparisonMetrics = MutableStateFlow(preferences.comparisonMetrics(demoDiary))

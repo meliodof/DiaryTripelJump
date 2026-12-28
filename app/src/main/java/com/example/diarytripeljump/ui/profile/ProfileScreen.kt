@@ -267,13 +267,12 @@ fun ProfileScreen(
             }
 
             // Показатели
-            Row(modifier = Modifier.coachTarget("profile.stats"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatTiles(Modifier.coachTarget("profile.stats")) {
                 StatTile(
                     value = if (athleteProfile?.height != null && athleteProfile!!.height!! > 0) "${athleteProfile!!.height!!.toInt()}" else "—",
                     label = "Рост, см",
                     icon = Icons.Default.Height,
                     tint = cs.tertiary,
-                    modifier = Modifier.weight(1f),
                     onClick = { bodyKind = BodyKind.HEIGHT }
                 )
                 StatTile(
@@ -281,7 +280,6 @@ fun ProfileScreen(
                     label = "Вес, кг",
                     icon = Icons.Default.MonitorWeight,
                     tint = cs.secondary,
-                    modifier = Modifier.weight(1f),
                     onClick = { bodyKind = BodyKind.WEIGHT }
                 )
                 StatTile(
@@ -289,8 +287,7 @@ fun ProfileScreen(
                     value = autoRank?.bestResult?.let { String.format(Locale.getDefault(), "%.2f", it) } ?: calculatedPbMeters.removeSuffix(" м"),
                     label = "Рекорд, м",
                     icon = Icons.Default.EmojiEvents,
-                    tint = MaterialTheme.extraColors.gold,
-                    modifier = Modifier.weight(1f)
+                    tint = MaterialTheme.extraColors.gold
                 )
             }
 

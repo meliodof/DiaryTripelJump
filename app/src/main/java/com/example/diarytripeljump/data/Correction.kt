@@ -1,21 +1,43 @@
 package com.example.diarytripeljump.data
 
 import java.util.Calendar
+import java.util.Locale
+
+/** Снимок объяснения и ссылки на исходную запись на день принятия совета. */
+internal data class CorrectionStory(
+    val context: String, val hypothesis: String, val effect: String, val check: String,
+    val seriesRowId: Long? = null, val competitionId: Long? = null,
+    val kind: IssueKind? = null
+)
 
 /** Выбранный контроль сохраняет исходный уровень, даже если окно анализа уже сдвинулось. */
 internal data class CorrectionPlan(
     val id: String, val title: String, val unit: String, val lower: Boolean,
-    val baseline: Double, val day: Long, val action: String
+    val baseline: Double, val day: Long, val action: String,
+    val story: CorrectionStory? = null
 )
+
+internal fun CorrectionPlan.display(value: Double): String {
+    val number = when (unit) {
+        "%", "из 5" -> String.format(Locale("ru"), "%.1f", value)
+        "ст." -> String.format(Locale("ru"), "%.2f", value)
+        else -> preparationValue(value, unit)
+    }
+    return number + " " + unit
+}
 
 internal data class CorrectionSignal(
     val plan: CorrectionPlan, val previous: Double?, val earlierDays: Int, val recentDays: Int,
-    val status: String, val attention: Boolean, val reason: String
+    val status: String, val attention: Boolean, val reason: String,
+    val series: AnalyticsSeries
 )
+
+/** Общая длительность сопоставима, только когда заполнены все занятия обоих отрезков. */
+internal data class CorrectionLoad(val earlier: Int, val recent: Int, val minutes: Pair<Int, Int>?)
 
 internal data class CorrectionReport(
     val first: Long, val today: Long,
-    val earlierSessions: Int, val recentSessions: Int,
+    val load: CorrectionLoad,
     val signals: List<CorrectionSignal>, val followUp: List<Pair<Long, Double>>,
     val lastStart: StartWithResult?, val review: JumpReview?, val currentTop: List<Double>,
     val jumpDays: Int, val volumes: List<Triple<String, Double?, Double?>>,
@@ -60,7 +82,8 @@ private enum class Measure { PERFORMANCE, FOUL, SPREAD, RATING }
 
 private data class DailyMetric(
     val id: String, val title: String, val unit: String, val lower: Boolean,
-    val kind: Measure, val days: Map<Long, Double>
+    val kind: Measure, val days: Map<Long, Double>,
+    val attempts: Map<Long, List<Double>> = emptyMap()
 ) {
     fun signal(first: Long, middle: Long, today: Long, loadUp: Boolean): CorrectionSignal? {
         val prior = days.filterKeys { it in first until middle }.values.toList()
@@ -107,8 +130,18 @@ private data class DailyMetric(
             unit == "кг" -> "Проверьте технику и восстановление. Сравнивайте только подходы на максимум при одинаковой амплитуде."
             else -> "Повторите упражнение при той же разминке и на том же покрытии. Сравните технику по видео."
         }
+        // График и совет используют одни и те же дни и отфильтрованные попытки.
+        val group = when (kind) {
+            Measure.PERFORMANCE -> SeriesGroup.EXERCISE
+            Measure.RATING -> SeriesGroup.WELLBEING
+            Measure.FOUL, Measure.SPREAD -> SeriesGroup.RUN_UP
+        }
+        val samples = days.filterKeys { it in first..today }.toSortedMap().map { (day, value) ->
+            SeriesSample(day, attempts[day] ?: listOf(value))
+        }
         return CorrectionSignal(CorrectionPlan(id, title, unit, lower, current, today, action),
-            before, prior.size, recent.size, status, attention, reason)
+            before, prior.size, recent.size, status, attention, reason,
+            AnalyticsSeries(id, title, unit, group, lower, samples))
     }
 }
 
@@ -121,8 +154,13 @@ internal fun correctionReport(
     val middle = offsetDate(today, -14)
     val since = minOf(first, plan?.day ?: first)
     val done = sessions.filter { it.training.date in since..now && it.training.phaseAt(now) == TrainingPhase.DONE }
-    val earlier = done.count { it.training.date in first until middle }
-    val recent = done.count { it.training.date >= middle }
+    val earlier = done.filter { it.training.date in first until middle }
+    val recent = done.filter { it.training.date >= middle }
+    val minutes = if (earlier.isNotEmpty() && recent.isNotEmpty() &&
+        (earlier + recent).all { (it.training.durationMinutes ?: 0) > 0 }) {
+        earlier.sumOf { it.training.durationMinutes ?: 0 } to recent.sumOf { it.training.durationMinutes ?: 0 }
+    } else null
+    val load = CorrectionLoad(earlier.size, recent.size, minutes)
     val rows = done.sortedBy { it.training.date }.flatMap { session ->
         val day = startOfDay(session.training.date)
         session.exerciseResults.map { it.copy(date = day) }
@@ -151,7 +189,7 @@ internal fun correctionReport(
             if (a != null || b != null) volumes.add(Triple(s.title, a, b))
             if (a != null && b != null) loads[s.id.baseExerciseId()] = a to b
         } else metrics.add(DailyMetric(s.id, s.title, s.unit, s.lowerIsBetter, Measure.PERFORMANCE,
-            samples.mapValues { if (s.lowerIsBetter) it.value.min() else it.value.max() }))
+            samples.mapValues { if (s.lowerIsBetter) it.value.min() else it.value.max() }, samples))
     }
     for (s in wellbeingSeries(ratings.filter { it.day in since..today })) {
         metrics.add(DailyMetric(s.id, s.title, s.unit, false, Measure.RATING,
@@ -173,7 +211,7 @@ internal fun correctionReport(
             metrics.add(DailyMetric("spread:" + name, "Разброс · " + name, "ст.", true, Measure.SPREAD,
                 byDay.mapValues { requireNotNull(it.value.spread) }))
         }
-    val signals = metrics.mapNotNull { it.signal(first, middle, today, earlier > 0 && recent > earlier) }
+    val signals = metrics.mapNotNull { it.signal(first, middle, today, load.earlier > 0 && load.recent > load.earlier) }
         .sortedWith(compareByDescending<CorrectionSignal> { it.attention }
             .thenByDescending { it.plan.id.startsWith("wellbeing:") }
             .thenByDescending { it.plan.id.startsWith("foul:") || it.plan.id.startsWith("spread:") }
@@ -183,7 +221,10 @@ internal fun correctionReport(
     val jumps = rows.filter { it.date >= first }.groupBy { it.date }
         .mapValues { it.value.flatMap { row -> row.fullJumps() } }.filterValues { it.isNotEmpty() }
     val review = last?.let { jumpReview(sessions, it) }
-    val advice = correctionAdvice(signals, boardSeries, loads, done, sessions, last, review, ratings, today)
+    // Советы строятся по последней серии каждого варианта. Контроль использует всю историю.
+    val recentSeries = boardSeries.filter { it.day >= middle }.groupBy { it.name }.values
+        .map { it.last() }.sortedByDescending { it.day }
+    val advice = correctionAdvice(signals, recentSeries, loads, load, sessions, last, review, ratings, today)
     val followUp: List<Pair<Long, Double>> = when {
         plan == null -> emptyList()
         plan.id == START_REALIZATION -> starts.asReversed().asSequence()
@@ -201,7 +242,7 @@ internal fun correctionReport(
         val tip = advice.firstOrNull { it.target.id == signal.plan.id }
         if (tip == null) signal else signal.copy(plan = tip.control)
     }
-    return CorrectionReport(first, today, earlier, recent, explained, followUp, last,
+    return CorrectionReport(first, today, load, explained, followUp, last,
         review, jumps.values.flatten().sortedDescending().take(3),
         jumps.size, volumes, preparationReference(sessions, starts, today, now), advice)
 }
